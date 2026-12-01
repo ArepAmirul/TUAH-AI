@@ -156,6 +156,7 @@ async def _laksana(tindakan: str, muatan: dict, request: Request | None = None) 
         raise HTTPException(status_code=500, detail="Kekangan dalaman semasa melaksanakan tindakan.") from exc
 
     store.catat(tindakan, json.dumps(muatan, ensure_ascii=False)[:400], "ok")
+    store.checkpoint()
     return {"status": "selesai", "hasil": hasil, "pesanan": personality.frasa("amanah_selesai")}
 
 

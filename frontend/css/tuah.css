@@ -5,6 +5,11 @@
    ============================================================ */
 
 :root {
+  /* Widget natif (popup <select>, pemilih tarikh/masa, audio, scrollbar)
+     mesti gelap. Tanpa ini Windows/Chrome melukis senarai putih dengan
+     teks gading — teks menjadi hampir tidak kelihatan. */
+  color-scheme: dark;
+
   --hitam: #080B09;
   --emas: #C9A34E;
   --zamrud: #064E3B;
@@ -582,6 +587,42 @@ input[type="number"], select, textarea {
   transition: border-color .16s ease, background .16s ease;
 }
 
+/* Popup <select> ialah widget natif: tanpa color-scheme gelap, Windows
+   melukis senarai putih dengan teks gading — tidak boleh dibaca. */
+select, option, optgroup, input, textarea {
+  color-scheme: dark;
+}
+select option {
+  background-color: #101713;
+  color: var(--tinta);
+}
+select optgroup {
+  background-color: #0B100D;
+  color: var(--emas);
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Autofill Chrome menyaluti input dengan latar biru/putih dan teks hitam
+   atau, lebih teruk, teks gading atas latar putih. Kekalkan tema gelap. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--tinta);
+  -webkit-box-shadow: 0 0 0 1000px #101713 inset;
+  box-shadow: 0 0 0 1000px #101713 inset;
+  caret-color: var(--tinta);
+  transition: background-color 9999s ease-out 0s;
+}
+
+/* Pemutar audio natif dalam kad doa juga dilukis oleh OS. */
+audio { color-scheme: dark; }
+audio::-webkit-media-controls-panel { background-color: #101713; }
+audio::-webkit-media-controls-current-time-display,
+audio::-webkit-media-controls-time-remaining-display { color: var(--tinta); }
+
 textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
 
 input:focus, select:focus, textarea:focus {
@@ -805,4 +846,456 @@ input::placeholder, textarea::placeholder { color: #5C665C; }
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ============================================================ IBADAH
+   Waktu Solat, Kiblat dan Doa-Doa. Semua komponen menggunakan token
+   palet yang sama supaya kelihatan asli dalam TUAH, bukan tempelan.
+   ============================================================ */
+
+.solat-baris .tanda-fasa,
+.doa-kaki .tanda-fasa {
+  display: inline-block;
+  margin-left: 8px;
+  font-family: var(--font-nombor);
+  font-size: 8.5px;
+  font-style: normal;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--tinta-samar);
+  border: 1px solid var(--garis-lembut);
+  padding: 1px 5px;
+  vertical-align: middle;
+}
+
+/* --------------------------------------------------------- waktu solat */
+.ibadah-lokasi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 18px;
+}
+.ibadah-lokasi strong {
+  font-family: var(--font-paparan);
+  font-size: 26px;
+  font-weight: 400;
+  color: var(--gading);
+  line-height: 1.2;
+}
+.ibadah-lokasi span {
+  font-family: var(--font-nombor);
+  font-size: 10.5px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--tinta-samar);
+}
+
+.kira {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  border: 1px solid var(--garis);
+  background:
+    radial-gradient(120% 160% at 100% 0%, rgba(6, 78, 59, .48), transparent 62%),
+    linear-gradient(180deg, rgba(16, 23, 19, .7), rgba(8, 11, 9, .7));
+  margin-bottom: 18px;
+}
+.kira-nama {
+  font-family: var(--font-paparan);
+  font-size: 24px;
+  color: var(--gading);
+  margin: 0 0 2px;
+}
+.kira-angka { text-align: right; margin-left: auto; }
+.kira-masa {
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1;
+  color: var(--emas);
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.solat-senarai { list-style: none; margin: 0 0 4px; padding: 0; }
+
+.solat-baris {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 12px 11px 14px;
+  border-bottom: 1px solid var(--garis-lembut);
+  transition: background .16s ease;
+}
+.solat-baris:last-child { border-bottom: 0; }
+.solat-baris .solat-nama {
+  font-family: var(--font-paparan);
+  font-size: 16px;
+  color: var(--gading);
+}
+.solat-baris .solat-masa {
+  font-size: 17px;
+  color: var(--tinta-lembut);
+  font-variant-numeric: tabular-nums;
+}
+
+.solat-baris.seterusnya {
+  background: linear-gradient(90deg, rgba(201, 163, 78, .13), rgba(201, 163, 78, 0) 78%);
+  box-shadow: inset 2px 0 0 var(--emas);
+}
+.solat-baris.seterusnya .solat-nama { color: #EBD49C; }
+.solat-baris.seterusnya .solat-masa { color: var(--emas); }
+.solat-baris.seterusnya::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  width: 6px; height: 6px;
+  background: var(--emas);
+  transform: translateY(-50%) rotate(45deg);
+  animation: nafas 2.6s ease-in-out infinite;
+}
+
+.solat-baris.kini .solat-nama::before {
+  content: "";
+  display: inline-block;
+  width: 5px; height: 5px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--hijau-tek);
+  vertical-align: middle;
+}
+
+.solat-baris.bukan-fardu { opacity: .68; }
+.solat-baris.bukan-fardu .solat-nama { font-family: var(--font-ui); font-size: 13.5px; }
+.solat-baris.bukan-fardu .solat-masa { font-size: 14px; color: var(--tinta-samar); }
+
+.ibadah-kaki {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--garis-lembut);
+  flex-wrap: wrap;
+}
+
+.jadual-bekas { overflow-x: auto; margin: 0 -4px; }
+.jadual-bekas .jadual { min-width: 520px; }
+.baris-hari-ini td {
+  background: rgba(201, 163, 78, .08);
+  color: var(--gading);
+}
+.baris-hari-ini td:first-child { box-shadow: inset 2px 0 0 var(--emas); }
+
+/* --------------------------------------------------------------- kiblat */
+.kompas-bekas {
+  position: relative;
+  width: min(340px, 76vw);
+  aspect-ratio: 1;
+  margin: 8px auto 22px;
+}
+
+.kompas-dail {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.kompas-dail.statik { transition: none; }
+
+.kompas-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+
+.kompas-cincin-luar {
+  fill: rgba(8, 11, 9, .5);
+  stroke: rgba(201, 163, 78, .34);
+  stroke-width: 1;
+}
+.kompas-cincin-dalam {
+  fill: none;
+  stroke: rgba(243, 232, 206, .12);
+  stroke-width: 1;
+  stroke-dasharray: 2 6;
+}
+.kompas-tanda { stroke: rgba(243, 232, 206, .22); stroke-width: 1; }
+.kompas-tanda.besar { stroke: rgba(201, 163, 78, .7); stroke-width: 1.6; }
+.kompas-huruf {
+  fill: var(--tinta-lembut);
+  font-family: var(--font-paparan);
+  font-size: 21px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.jarum-kiblat {
+  stroke: var(--emas);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px rgba(201, 163, 78, .55));
+}
+.hujung-kiblat { fill: var(--emas); filter: drop-shadow(0 0 8px rgba(201, 163, 78, .6)); }
+.kompas-paksi { fill: var(--emas); }
+
+.kompas-penunjuk {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 0; height: 0;
+  transform: translateX(-50%);
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-top: 14px solid var(--hijau-tek);
+  filter: drop-shadow(0 0 6px rgba(16, 185, 129, .55));
+  z-index: 4;
+}
+
+.kompas-tengah {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: 44%;
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(8, 11, 9, .97) 58%, rgba(8, 11, 9, .82) 78%, transparent 100%);
+  border: 1px solid rgba(201, 163, 78, .22);
+  pointer-events: none;
+  text-align: center;
+  z-index: 3;
+}
+.kompas-darjah { font-size: 25px; color: var(--emas); line-height: 1.1; }
+
+.kompas-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--garis-lembut);
+}
+.kompas-hala { font-size: 22px; color: var(--gading); margin: 0; }
+.kompas-nota { text-align: right; }
+.kompas-nota .btn { margin-top: 8px; }
+
+/* Pengawal hala manual untuk peranti tanpa magnetometer */
+.kompas-manual {
+  margin-top: 4px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--garis-lembut);
+}
+.kompas-manual-baris {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0 6px;
+}
+.kompas-manual input[type="range"] {
+  flex: 1;
+  accent-color: var(--emas);
+  height: 22px;
+  cursor: pointer;
+}
+.kompas-manual #kompas-slider-nilai {
+  min-width: 46px;
+  text-align: right;
+  color: var(--emas);
+}
+@media (max-width: 720px) {
+  .kompas-manual-baris { gap: 10px; }
+}
+
+/* ------------------------------------------------------------ doa-doa */
+.carian-doa {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.doa-tab {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--garis-lembut);
+  margin-bottom: 16px;
+}
+.doa-tab .tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--tinta-samar);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  padding: 9px 12px;
+  cursor: pointer;
+  transition: color .16s ease, border-color .16s ease;
+}
+.doa-tab .tab:hover { color: var(--gading); }
+.doa-tab .tab.aktif { color: var(--emas); border-bottom-color: var(--emas); }
+
+.hasil-doa { display: flex; flex-direction: column; gap: 14px; }
+
+.doa-kad {
+  border: 1px solid var(--garis-lembut);
+  background: linear-gradient(180deg, rgba(16, 23, 19, .82), rgba(10, 14, 11, .82));
+  padding: 16px 18px;
+  position: relative;
+}
+.doa-kad::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(201, 163, 78, .7), rgba(6, 78, 59, .2));
+}
+
+.doa-kepala {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.doa-kepala h3 {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--tinta-lembut);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.doa-arahan {
+  font-size: 12px;
+  color: var(--tinta-samar);
+  font-style: italic;
+  margin: 0 0 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--garis-lembut);
+  line-height: 1.65;
+}
+
+.doa-teks + .doa-teks { margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--garis-lembut); }
+
+.doa-arab {
+  font-family: "Amiri", "Noto Naskh Arabic", "Traditional Arabic", serif;
+  font-size: clamp(23px, 2.6vw, 29px);
+  line-height: 2;
+  color: var(--gading);
+  direction: rtl;
+  text-align: right;
+  margin: 0 0 12px;
+  word-spacing: .06em;
+}
+
+.doa-transliterasi {
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--emas);
+  line-height: 1.7;
+  margin: 0 0 10px;
+}
+
+.doa-terjemahan {
+  font-size: 13.5px;
+  color: var(--tinta-lembut);
+  line-height: 1.75;
+  margin: 0;
+}
+
+.doa-kaki {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--garis-lembut);
+}
+.doa-audio { height: 30px; max-width: 168px; opacity: .82; }
+.doa-muat-lagi { align-self: center; margin: 4px auto 0; }
+
+.rangka-kad { pointer-events: none; }
+.rangka {
+  display: block;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(243, 232, 206, .05), rgba(243, 232, 206, .12), rgba(243, 232, 206, .05));
+  background-size: 200% 100%;
+  animation: rangka-jalan 1.4s linear infinite;
+}
+@keyframes rangka-jalan {
+  0% { background-position: 160% 0; }
+  100% { background-position: -60% 0; }
+}
+
+.senarai-bab {
+  display: flex;
+  flex-direction: column;
+  max-height: 460px;
+  overflow-y: auto;
+  margin-top: 12px;
+  border-top: 1px solid var(--garis-lembut);
+  scrollbar-width: thin;
+}
+.bab-item {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--garis-lembut);
+  border-left: 2px solid transparent;
+  color: var(--tinta-lembut);
+  padding: 9px 8px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.45;
+  transition: background .14s ease, color .14s ease;
+}
+.bab-item:hover { background: rgba(6, 78, 59, .2); color: var(--gading); }
+.bab-item.aktif {
+  background: rgba(201, 163, 78, .09);
+  border-left-color: var(--emas);
+  color: var(--gading);
+}
+.bab-nombor { font-size: 10px; color: var(--tinta-samar); }
+.bab-kira { font-size: 10px; color: var(--tinta-samar); }
+
+@media (max-width: 900px) {
+  .kompas-bekas { width: min(300px, 82vw); }
+  .kompas-status { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .kompas-nota { text-align: left; }
+  .senarai-bab { max-height: 320px; }
+  .ibadah-lokasi strong { font-size: 22px; }
+}
+
+@media (max-width: 620px) {
+  .kira { padding: 14px; }
+  .kira-angka { text-align: left; margin-left: 0; }
+  .kira-masa { font-size: 34px; }
+  .doa-kad { padding: 14px; }
+  .doa-arab { font-size: 24px; line-height: 1.95; }
+  .doa-kaki { align-items: flex-start; }
+  .carian-doa { grid-template-columns: minmax(0, 1fr); }
+  .kompas-bekas { width: min(270px, 88vw); }
+  .kompas-darjah { font-size: 21px; }
+  .solat-baris .solat-nama { font-size: 15px; }
+  .solat-baris .solat-masa { font-size: 15px; }
 }

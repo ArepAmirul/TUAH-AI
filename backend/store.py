@@ -109,6 +109,17 @@ def now() -> float:
     return time.time()
 
 
+def checkpoint(mod: str = "PASSIVE") -> tuple:
+    """Tulis isi WAL ke dalam fail .db.
+
+    Tanpa ini, data yang baru ditulis hanya berada dalam `tuah.db-wal`, dan alat
+    luar (DB Browser, sambungan SQLite VS Code, salinan fail .db sahaja) nampak
+    jadual kosong walaupun aplikasi memaparkan rekod.
+    """
+    with _cursor() as cur:
+        return tuple(cur.execute(f"PRAGMA wal_checkpoint({mod})").fetchone() or ())
+
+
 # ---------------------------------------------------------------- tugasan
 def senarai_tugasan(status: str | None = None) -> list[dict]:
     with _cursor() as cur:

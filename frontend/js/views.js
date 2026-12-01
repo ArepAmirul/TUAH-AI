@@ -1132,6 +1132,1143 @@ x-tuah-token: &lt;token&gt;
     },
   };
 
+  // ======================================================= Ibadah — utiliti
+  const IBADAH_KOORD = "tuah.ibadah.koordinat";
+  const IBADAH_ZON = "tuah.ibadah.zon";
+  const IBADAH_GPS = "tuah.ibadah.gps";
+  const IBADAH_SIMPANAN = "tuah.doa.simpanan";
+  const DOA_INGAT = new Map();
+  let DOA_AWAL = [];
+
+  function bacaStoran(storan, kunci) {
+    try {
+      const teks = storan.getItem(kunci);
+      return teks ? JSON.parse(teks) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function tulisStoran(storan, kunci, nilai) {
+    try {
+      storan.setItem(kunci, JSON.stringify(nilai));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Koordinat hanya disimpan dalam sesi (sessionStorage) dan luput selepas
+  // 30 minit — ia tidak ditulis ke pangkalan data pelayan.
+  function koordinatSesi() {
+    const k = bacaStoran(window.sessionStorage, IBADAH_KOORD);
+    if (!k || typeof k.lat !== "number" || typeof k.lon !== "number") return null;
+    if (!isFinite(k.lat) || !isFinite(k.lon)) return null;
+    if (Date.now() - (k.ts || 0) > 30 * 60 * 1000) return null;
+    return k;
+  }
+
+  function simpanKoordinat(lat, lon, ketepatan) {
+    tulisStoran(window.sessionStorage, IBADAH_KOORD, {
+      lat: Number(lat.toFixed(6)),
+      lon: Number(lon.toFixed(6)),
+      ketepatan: ketepatan || null,
+      ts: Date.now(),
+    });
+  }
+
+  function lupakanKoordinat() {
+    try {
+      window.sessionStorage.removeItem(IBADAH_KOORD);
+      window.sessionStorage.removeItem(IBADAH_GPS);
+    } catch (e) { /* storan dihalang */ }
+  }
+
+  function zonPilihan() {
+    try {
+      return window.localStorage.getItem(IBADAH_ZON) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function simpanZon(kod) {
+    try { window.localStorage.setItem(IBADAH_ZON, kod); } catch (e) { /* dihalang */ }
+  }
+
+  function lupakanZon() {
+    try { window.localStorage.removeItem(IBADAH_ZON); } catch (e) { /* dihalang */ }
+  }
+
+  function mesejRalat(e) {
+    const d = e && e.data && e.data.detail;
+    if (d && typeof d === "object" && d.mesej) return d.mesej;
+    if (typeof d === "string") return d;
+    return (e && e.message) || "Ralat tidak diketahui.";
+  }
+
+  function mintaGps() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("Pelayar ini tidak menyokong geolokasi."));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          ketepatan: Math.round(pos.coords.accuracy || 0),
+        }),
+        (err) => {
+          const mesej = err && err.code === 1 ? "Kebenaran lokasi ditolak. Pilih zon secara manual."
+            : err && err.code === 2 ? "Lokasi tidak dapat ditentukan. Pilih zon secara manual."
+              : "Permintaan lokasi tamat masa. Pilih zon secara manual.";
+          reject(new Error(mesej));
+        },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 5 * 60 * 1000 }
+      );
+    });
+  }
+
+  // Satu permintaan GPS automatik sahaja setiap sesi — selepas ditolak, TUAH
+  // tidak mengganggu lagi sehingga Tuan menekan butang "Kesan lokasi".
+  async function cubaKoordinatSekali() {
+    const sedia = koordinatSesi();
+    if (sedia) return sedia;
+    let sudah = false;
+    try { sudah = window.sessionStorage.getItem(IBADAH_GPS) === "1"; } catch (e) { /* dihalang */ }
+    if (sudah) return null;
+    try { window.sessionStorage.setItem(IBADAH_GPS, "1"); } catch (e) { /* dihalang */ }
+    try {
+      const g = await mintaGps();
+      simpanKoordinat(g.lat, g.lon, g.ketepatan);
+      return koordinatSesi();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saatKeTeks(s) {
+    if (s == null || !isFinite(s)) return "--:--:--";
+    s = Math.max(0, Math.floor(s));
+    const j = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const d = s % 60;
+    return [j, m, d].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+
+  function dedikasiSaat(el, baki) {
+    let tinggal = baki;
+    const mula = Date.now();
+    el.textContent = saatKeTeks(tinggal);
+    const jam = setInterval(() => {
+      if (!document.body.contains(el)) { clearInterval(jam); return; }
+      tinggal = baki - (Date.now() - mula) / 1000;
+      el.textContent = saatKeTeks(tinggal);
+      if (tinggal <= 0) {
+        clearInterval(jam);
+        window.TUAH.paparLaluan();
+      }
+    }, 1000);
+  }
+
+  function pilihanZon(lokasi, dipilih) {
+    if (!lokasi || !Array.isArray(lokasi.zon)) return "";
+    const negeri = new Map();
+    lokasi.zon.forEach((z) => {
+      if (!negeri.has(z.negeri)) negeri.set(z.negeri, []);
+      negeri.get(z.negeri).push(z);
+    });
+    const kosong = dipilih ? "" : '<option value="">— Pilih zon —</option>';
+    return kosong + [...negeri.entries()].map(([nama, senarai]) =>
+      `<optgroup label="${esc(nama)}">${senarai.map((z) =>
+        `<option value="${esc(z.kod)}"${z.kod === dipilih ? " selected" : ""}>${esc(z.kod)} — ${esc((z.lokasi || []).join(", "))}</option>`
+      ).join("")}</optgroup>`
+    ).join("");
+  }
+
+  function gagalIbadah(mesej, butiran) {
+    return `<div class="panel"><div class="panel-isi">
+      <div class="notis bahaya"><strong>Sumber tidak dapat dihubungi.</strong><br>${esc(mesej)}
+      ${butiran ? `<br><span class="kecil samar">${esc(butiran)}</span>` : ""}</div>
+      <p class="halus" style="margin-top:14px">TUAH tidak memaparkan waktu atau teks contoh apabila sumber sebenar gagal.</p>
+      <button class="btn" style="margin-top:14px" onclick="window.TUAH.paparLaluan()">Cuba lagi</button>
+    </div></div>`;
+  }
+
+  // ==================================================== Ibadah — Waktu Solat
+  const waktuSolat = {
+    tajuk: "Waktu Solat",
+    inggeris: "Prayer Times",
+    async render(ctx) {
+      const koordinat = await cubaKoordinatSekali();
+      const zon = zonPilihan();
+      let lokasi = null;
+      try {
+        lokasi = await ctx.api("/api/ibadah/lokasi");
+      } catch (e) {
+        lokasi = null;
+      }
+
+      let data = null;
+      let ralat = null;
+      let param = null;
+      if (koordinat) param = `latitude=${koordinat.lat}&longitude=${koordinat.lon}`;
+      else if (zon) param = `zon=${encodeURIComponent(zon)}`;
+
+      if (param) {
+        try {
+          data = await ctx.api(`/api/ibadah/waktu-solat?${param}`);
+        } catch (e) {
+          ralat = e;
+        }
+      }
+
+      const pemilih = `
+        <div class="panel-isi">
+          <form class="borang" id="borang-zon">
+            <div class="medan">
+              <label for="pilih-zon">Zon waktu solat (JAKIM)</label>
+              <select id="pilih-zon" ${lokasi ? "" : "disabled"}>
+                ${lokasi ? pilihanZon(lokasi, data ? data.zon : zon) : '<option>Senarai zon tidak tersedia</option>'}
+              </select>
+            </div>
+            <div class="baris-medan">
+              <button class="btn" type="submit" ${lokasi ? "" : "disabled"}>Guna zon ini</button>
+              <button class="btn" type="button" id="kesan-gps">Kesan lokasi GPS</button>
+            </div>
+          </form>
+          <p class="kecil samar" style="margin:12px 0 0">
+            ${koordinat
+              ? `Koordinat sesi: ${esc(koordinat.lat)}, ${esc(koordinat.lon)}${koordinat.ketepatan ? ` (±${esc(koordinat.ketepatan)} m)` : ""}. Disimpan dalam sesi ini sahaja.`
+              : "Tiada koordinat GPS dalam sesi ini. Permintaan lokasi tidak diulang secara automatik."}
+          </p>
+        </div>`;
+
+      if (!param || (!data && ralat)) {
+        const sebab = ralat ? mesejRalat(ralat)
+          : "Kebenaran lokasi tidak diberikan dan tiada zon dipilih.";
+        return `
+        <div class="grid-papan">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Waktu Solat</h2><span class="meta">JAKIM · solat.my</span></div>
+            <div class="panel-isi">
+              <div class="notis"><strong>Zon diperlukan.</strong><br>${esc(sebab)}
+                <br><span class="kecil">Pilih zon di sebelah, atau benarkan akses lokasi pada pelayar.</span></div>
+              <p class="halus" style="margin-top:16px">TUAH tidak menganggap Kuala Lumpur sebagai lokasi kekal.
+              Waktu solat hanya dipaparkan selepas zon sebenar diketahui.</p>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-kepala"><h2>Lokasi &amp; Zon</h2><span class="meta">60 zon JAKIM</span></div>
+            ${pemilih}
+          </section>
+        </div>`;
+      }
+
+      const seterus = data.seterusnya || {};
+      const kini = data.kini;
+      const baris = data.solat.map((s) => {
+        const kelas = ["solat-baris"];
+        if (!s.wajib) kelas.push("bukan-fardu");
+        if (seterus.kunci === s.kunci) kelas.push("seterusnya");
+        if (kini && kini.kunci === s.kunci) kelas.push("kini");
+        return `<li class="${kelas.join(" ")}">
+          <span class="solat-nama">${esc(s.nama)}${s.wajib ? "" : '<span class="tanda-fasa">bukan fardu</span>'}</span>
+          <span class="solat-masa mono">${esc(s.masa || "--:--")}</span>
+        </li>`;
+      }).join("");
+
+      return `
+      <div class="grid-papan" data-param="${esc(param)}" data-zon="${esc(data.zon)}" data-tarikh="${esc(data.tarikh)}">
+        <div class="stack">
+          <section class="panel ibadah-hero">
+            <div class="panel-kepala">
+              <h2>Waktu Solat</h2>
+              <span class="meta">${esc(data.sumber.data)} · ${esc(data.sumber.nama)}</span>
+            </div>
+            <div class="panel-isi">
+              <p class="label">${esc(data.tarikh_paparan)}${data.hijri ? ` · Hijri ${esc(data.hijri)}` : ""}</p>
+              <div class="ibadah-lokasi">
+                <strong>${esc(data.lokasi || data.zon)}</strong>
+                <span>Zon ${esc(data.zon)}${data.negeri ? ` · ${esc(data.negeri)}` : ""}${data.jarak_km != null ? ` · ${esc(data.jarak_km)} km` : ""}</span>
+              </div>
+
+              <div class="kira">
+                <div>
+                  <p class="label">Solat seterusnya</p>
+                  <p class="kira-nama">${esc(seterus.nama || "—")}${seterus.esok ? " (esok)" : ""}</p>
+                  <p class="halus">${seterus.masa ? `pada ${esc(seterus.masa)}${seterus.esok ? " esok" : ""}` : (seterus.nota || "Jadual esok belum tersedia.")}</p>
+                </div>
+                <div class="kira-angka">
+                  <p class="label">Baki masa</p>
+                  <p class="kira-masa mono" id="kira-masa" ${seterus.baki_saat != null ? `data-baki="${esc(seterus.baki_saat)}"` : ""}>${seterus.baki_saat != null ? saatKeTeks(seterus.baki_saat) : "--:--:--"}</p>
+                </div>
+              </div>
+
+              ${kini ? `<p class="kecil samar" style="margin:0 0 6px">Sedang berlangsung: <span class="emas">${esc(kini.nama)}</span> (${esc(kini.masa)})</p>` : ""}
+
+              <ul class="solat-senarai">${baris}</ul>
+
+              <div class="ibadah-kaki">
+                <span class="kecil samar">Imsak ${esc((data.tambahan.imsak || {}).masa || "—")} · Dhuha ${esc((data.tambahan.dhuha || {}).masa || "—")} · Sumber ${esc(data.sumber.nama)}</span>
+                <button class="btn btn-kecil" id="segarkan-solat">Segarkan</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-kepala"><h2>Jadual Bulanan</h2><span class="meta">${esc(data.zon)}</span></div>
+            <div class="panel-isi">
+              <div class="baris-medan">
+                <div class="medan">
+                  <label for="pilih-bulan">Bulan</label>
+                  <select id="pilih-bulan">
+                    ${["Januari","Februari","Mac","April","Mei","Jun","Julai","Ogos","September","Oktober","November","Disember"]
+                      .map((n, i) => `<option value="${i + 1}"${Number(data.tarikh.slice(5, 7)) === i + 1 ? " selected" : ""}>${n}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="medan">
+                  <label>&nbsp;</label>
+                  <button class="btn" id="muat-bulan">Muat jadual</button>
+                </div>
+              </div>
+              <div id="bulan-slot" style="margin-top:14px"></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Lokasi &amp; Zon</h2><span class="meta">${data.mod === "gps" ? "GPS" : "Manual"}</span></div>
+            ${pemilih}
+          </section>
+          <section class="panel">
+            <div class="panel-kepala"><h2>Adab &amp; Nota</h2><span class="meta">Ketelusan data</span></div>
+            <div class="panel-isi">
+              <p class="halus" style="line-height:1.65">${esc(data.nota)}</p>
+              <p class="halus kecil" style="margin-top:12px">Waktu solat diambil terus daripada solat.my (data JAKIM e-Solat).
+              TUAH tidak mengira semula waktu solat dan tidak menyimpan koordinat Tuan pada pelayan.</p>
+              <p class="label" style="margin-top:16px">Had</p>
+              <ul class="halus kecil" style="padding-left:16px;line-height:1.8;margin:0">
+                <li>Jadual bulanan hanya untuk tahun semasa (had API solat.my).</li>
+                <li>GPS memerlukan HTTPS atau localhost.</li>
+                <li>Jika zon salah dipilih, waktu mungkin berbeza beberapa minit.</li>
+              </ul>
+            </div>
+          </section>
+        </div>
+      </div>`;
+    },
+
+    async selepas(root, ctx) {
+      // `root` ialah bekas #pandangan; konfigurasi ada pada grid dalamannya.
+      const papan = root.querySelector("[data-param]") || root;
+      const param = papan.dataset.param;
+      const zon = papan.dataset.zon;
+      const tarikh = papan.dataset.tarikh;
+
+      const kiraEl = root.querySelector("#kira-masa");
+      if (kiraEl && kiraEl.dataset.baki) dedikasiSaat(kiraEl, Number(kiraEl.dataset.baki));
+
+      const borang = root.querySelector("#borang-zon");
+      if (borang) {
+        borang.addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const pilih = root.querySelector("#pilih-zon");
+          if (!pilih || !pilih.value) {
+            ctx.toast("Pilih zon terlebih dahulu.", true);
+            return;
+          }
+          simpanZon(pilih.value);
+          lupakanKoordinat();
+          ctx.toast("Zon " + pilih.value + " disimpan.");
+          window.TUAH.paparLaluan();
+        });
+      }
+
+      const gps = root.querySelector("#kesan-gps");
+      if (gps) {
+        gps.addEventListener("click", async () => {
+          gps.disabled = true;
+          const asal = gps.textContent;
+          gps.textContent = "Mengesan…";
+          try {
+            const g = await mintaGps();
+            simpanKoordinat(g.lat, g.lon, g.ketepatan);
+            lupakanZon();
+            window.TUAH.paparLaluan();
+          } catch (e) {
+            ctx.toast(e.message, true);
+            gps.disabled = false;
+            gps.textContent = asal;
+          }
+        });
+      }
+
+      const segar = root.querySelector("#segarkan-solat");
+      if (segar) {
+        segar.addEventListener("click", async () => {
+          if (!param) return;
+          segar.disabled = true;
+          segar.textContent = "Menyegarkan…";
+          try {
+            await ctx.api(`/api/ibadah/waktu-solat?${param}&segarkan=1`);
+            ctx.toast("Waktu solat disegarkan daripada solat.my.");
+            window.TUAH.paparLaluan();
+          } catch (e) {
+            ctx.toast(mesejRalat(e), true);
+            segar.disabled = false;
+            segar.textContent = "Segarkan";
+          }
+        });
+      }
+
+      const muatBulan = root.querySelector("#muat-bulan");
+      if (muatBulan) {
+        muatBulan.addEventListener("click", async () => {
+          const slot = root.querySelector("#bulan-slot");
+          const bulan = Number(root.querySelector("#pilih-bulan").value);
+          if (!zon || !slot) return;
+          muatBulan.disabled = true;
+          slot.innerHTML = '<div class="memuat" style="padding:18px 0">Memuatkan jadual bulanan…</div>';
+          try {
+            const d = await ctx.api(`/api/ibadah/waktu-solat/bulanan?zon=${encodeURIComponent(zon)}&bulan=${bulan}`);
+            slot.innerHTML = `<p class="label">${esc(d.nama_bulan)} ${esc(d.tahun)} · ${esc(d.zon)}</p>
+              <div class="jadual-bekas">
+                <table class="jadual">
+                  <thead><tr><th>Tarikh</th><th>Hijri</th><th>Subuh</th><th>Syuruk</th><th>Zohor</th><th>Asar</th><th>Maghrib</th><th>Isyak</th></tr></thead>
+                  <tbody>${d.hari.map((h) => `<tr${h.tarikh === tarikh ? ' class="baris-hari-ini"' : ""}>
+                    <td>${esc(h.paparan.split(", ").slice(0, 2).join(", "))}</td>
+                    <td class="mono kecil">${esc(h.hijri || "—")}</td>
+                    <td class="mono">${esc(h.subuh || "—")}</td>
+                    <td class="mono samar">${esc(h.syuruk || "—")}</td>
+                    <td class="mono">${esc(h.zohor || "—")}</td>
+                    <td class="mono">${esc(h.asar || "—")}</td>
+                    <td class="mono">${esc(h.maghrib || "—")}</td>
+                    <td class="mono">${esc(h.isyak || "—")}</td>
+                  </tr>`).join("")}</tbody>
+                </table>
+              </div>
+              <p class="kecil samar" style="margin-top:10px">${esc(d.nota)}</p>`;
+          } catch (e) {
+            slot.innerHTML = `<div class="notis bahaya"><strong>Jadual tidak dapat dimuatkan.</strong><br>${esc(mesejRalat(e))}</div>`;
+          } finally {
+            muatBulan.disabled = false;
+          }
+        });
+      }
+    },
+  };
+
+  // ========================================================= Ibadah — Kiblat
+  const kiblat = {
+    tajuk: "Kiblat",
+    inggeris: "Qibla Compass",
+    async render(ctx) {
+      let koordinat = koordinatSesi();
+      let zon = zonPilihan();
+      let lokasi = null;
+      let asal = koordinat ? "GPS sesi" : null;
+
+      if (!koordinat && zon) {
+        try {
+          lokasi = await ctx.api("/api/ibadah/lokasi");
+          const z = lokasi.zon.find((x) => x.kod === zon);
+          if (z && z.lat != null && z.lon != null) {
+            koordinat = { lat: z.lat, lon: z.lon, ketepatan: null };
+            asal = "Pusat zon " + zon;
+          }
+        } catch (e) { /* pemilih akan dipaparkan */ }
+      }
+
+      if (!koordinat) {
+        koordinat = await cubaKoordinatSekali();
+        if (koordinat) asal = asal || "GPS sesi";
+      }
+
+      if (!lokasi) {
+        try { lokasi = await ctx.api("/api/ibadah/lokasi"); } catch (e) { lokasi = null; }
+      }
+
+      let data = null;
+      let ralat = null;
+      if (koordinat) {
+        try {
+          data = await ctx.api(`/api/ibadah/kiblat?latitude=${koordinat.lat}&longitude=${koordinat.lon}`);
+        } catch (e) {
+          ralat = e;
+        }
+      }
+
+      const pemilih = `
+        <div class="panel-isi">
+          <form class="borang" id="borang-zon-kiblat">
+            <div class="medan">
+              <label for="pilih-zon-kiblat">Zon waktu solat</label>
+              <select id="pilih-zon-kiblat" ${lokasi ? "" : "disabled"}>
+                ${lokasi ? pilihanZon(lokasi, zon) : '<option>Senarai zon tidak tersedia</option>'}
+              </select>
+            </div>
+            <button class="btn" type="submit" ${lokasi ? "" : "disabled"}>Guna koordinat pusat zon</button>
+          </form>
+          <button class="btn" style="margin-top:10px;width:100%" id="kesan-gps-kiblat">Kesan lokasi GPS</button>
+          <p class="kecil samar" style="margin:12px 0 0">Koordinat pusat zon hanyalah anggaran; arah kiblat berubah kira-kira 0.5° bagi setiap 50 km.</p>
+        </div>`;
+
+      if (!koordinat) {
+        return `
+        <div class="grid-papan">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Kiblat</h2><span class="meta">AlAdhan</span></div>
+            <div class="panel-isi">
+              <div class="notis"><strong>Koordinat diperlukan.</strong><br>
+                ${ralat ? esc(mesejRalat(ralat)) : "Kebenaran lokasi tidak diberikan dan tiada zon dipilih."}</div>
+              <p class="halus" style="margin-top:14px">Bearing kiblat dikira daripada latitud dan longitud sebenar.
+              Pilih zon sebagai anggaran, atau aktifkan GPS.</p>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-kepala"><h2>Lokasi</h2><span class="meta">Pilihan manual</span></div>
+            ${pemilih}
+          </section>
+        </div>`;
+      }
+
+      if (!data) return gagalIbadah(mesejRalat(ralat));
+
+      const bearing = Number(data.arah);
+      const tanda = [];
+      for (let i = 0; i < 72; i += 1) {
+        const besar = i % 9 === 0;
+        tanda.push(`<line x1="200" y1="${besar ? 20 : 28}" x2="200" y2="${besar ? 42 : 36}" transform="rotate(${i * 5} 200 200)" class="kompas-tanda${besar ? " besar" : ""}"/>`);
+      }
+      const huruf = [["U", 0], ["TL", 45], ["T", 90], ["TG", 135], ["S", 180], ["BD", 225], ["B", 270], ["BL", 315]]
+        .map(([t, a]) => `<text x="200" y="70" transform="rotate(${a} 200 200)" class="kompas-huruf">${t}</text>`).join("");
+
+      return `
+      <div class="grid-papan">
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Kompas Kiblat</h2><span class="meta">${esc(data.sumber.nama)}</span></div>
+            <div class="panel-isi">
+              <div class="kompas-bekas">
+                <div class="kompas-penunjuk" aria-hidden="true"></div>
+                <div class="kompas-dail statik" id="kompas-dail" data-bearing="${bearing}" style="transform:rotate(0deg)">
+                  <svg viewBox="0 0 400 400" class="kompas-svg" role="img" aria-label="Kompas kiblat, bearing ${bearing} darjah">
+                    <circle cx="200" cy="200" r="190" class="kompas-cincin-luar"></circle>
+                    <circle cx="200" cy="200" r="150" class="kompas-cincin-dalam"></circle>
+                    ${tanda.join("")}
+                    ${huruf}
+                    <g class="kompas-jarum" transform="rotate(${bearing} 200 200)">
+                      <line x1="200" y1="200" x2="200" y2="86" class="jarum-kiblat"></line>
+                      <polygon points="200,58 189,90 211,90" class="hujung-kiblat"></polygon>
+                    </g>
+                    <circle cx="200" cy="200" r="7" class="kompas-paksi"></circle>
+                  </svg>
+                </div>
+                <div class="kompas-tengah">
+                  <span class="kompas-darjah mono">${bearing.toFixed(1)}°</span>
+                  <span class="kecil samar">${esc(data.mata_angin)}</span>
+                </div>
+              </div>
+
+              <div class="kompas-status">
+                <div>
+                  <p class="label">Hala peranti</p>
+                  <p class="mono kompas-hala" id="kompas-hala">tidak tersedia</p>
+                </div>
+                <div class="kompas-nota">
+                  <p class="kecil samar" id="kompas-nota">Sensor orientasi belum aktif.</p>
+                  <button class="btn btn-kecil" id="kompas-benarkan" hidden>Aktifkan kompas sensor</button>
+                </div>
+              </div>
+
+              <div class="kompas-manual" id="kompas-manual">
+                <label class="label" for="kompas-slider">Hala peranti secara manual</label>
+                <div class="kompas-manual-baris">
+                  <input type="range" id="kompas-slider" min="0" max="359" step="1" value="0"
+                         aria-label="Hala peranti dalam darjah, 0 hingga 359">
+                  <span class="mono kecil" id="kompas-slider-nilai">0°</span>
+                </div>
+                <p class="kecil samar">
+                  Untuk peranti tanpa magnetometer: hadapkan bahagian atas skrin ke utara (rujuk kompas
+                  telefon/peta), kemudian set pengawal ini ke <span class="mono">0°</span>. Jarum emas akan
+                  menunjuk arah kiblat relatif kepada skrin.
+                </p>
+              </div>
+
+              <div class="notis" id="kompas-amaran">
+                <strong>Kompas statik.</strong> Utara diletakkan di atas kad ini dan jarum kiblat berada pada
+                bearing ${bearing.toFixed(1)}° daripada utara. Ini bukan bacaan sensor peranti — gunakan bearing ini
+                dengan kompas fizikal, atau aktifkan sensor jika tersedia.
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Bearing Kiblat</h2><span class="meta">Darjah dari utara benar</span></div>
+            <div class="panel-isi">
+              <p class="label">Arah</p>
+              <p class="besar mono" style="font-size:34px;color:var(--emas)">${bearing.toFixed(2)}°</p>
+              <p class="halus">${esc(data.mata_angin)} daripada utara benar.</p>
+              <p class="label" style="margin-top:18px">Koordinat</p>
+              <p class="mono halus">${Number(data.koordinat.lat).toFixed(4)}, ${Number(data.koordinat.lon).toFixed(4)}</p>
+              <p class="kecil samar" style="margin-top:6px">${esc(asal || "GPS")}</p>
+              <p class="label" style="margin-top:18px">Kaedah</p>
+              <p class="halus kecil">${esc(data.kaedah)}</p>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-kepala"><h2>Kalibrasi</h2><span class="meta">Sensor peranti</span></div>
+            <div class="panel-isi">
+              <ul class="halus kecil" style="padding-left:16px;line-height:1.8;margin:0">
+                <li>Gerakkan peranti membentuk angka 8 di udara untuk kalibrasi kompas.</li>
+                <li>Jauhkan peranti daripada logam, magnet dan bekalan elektrik.</li>
+                <li>Bearing kiblat dikira daripada koordinat; jarum tidak mengukur medan magnet.</li>
+                <li>Di iOS, kebenaran sensor perlu diberi melalui butang di atas.</li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-kepala"><h2>Lokasi Kiblat</h2><span class="meta">Tukar koordinat</span></div>
+            ${pemilih}
+          </section>
+        </div>
+      </div>`;
+    },
+
+    async selepas(root, ctx) {
+      const borang = root.querySelector("#borang-zon-kiblat");
+      if (borang) {
+        borang.addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const pilih = root.querySelector("#pilih-zon-kiblat");
+          if (!pilih || !pilih.value) {
+            ctx.toast("Pilih zon terlebih dahulu.", true);
+            return;
+          }
+          simpanZon(pilih.value);
+          lupakanKoordinat();
+          window.TUAH.paparLaluan();
+        });
+      }
+
+      const gps = root.querySelector("#kesan-gps-kiblat");
+      if (gps) {
+        gps.addEventListener("click", async () => {
+          gps.disabled = true;
+          gps.textContent = "Mengesan…";
+          try {
+            const g = await mintaGps();
+            simpanKoordinat(g.lat, g.lon, g.ketepatan);
+            lupakanZon();
+            window.TUAH.paparLaluan();
+          } catch (e) {
+            ctx.toast(e.message, true);
+            gps.disabled = false;
+            gps.textContent = "Kesan lokasi GPS";
+          }
+        });
+      }
+
+      const dail = root.querySelector("#kompas-dail");
+      const halaEl = root.querySelector("#kompas-hala");
+      const notaEl = root.querySelector("#kompas-nota");
+      const amaranEl = root.querySelector("#kompas-amaran");
+      const btnIzin = root.querySelector("#kompas-benarkan");
+      if (!dail || !halaEl) return;
+
+      let diterima = false;
+      let magnetik = false;
+      let bingkai = null;
+      let sasaran = null;
+      let semasa = 0;
+
+      const lukis = () => {
+        bingkai = null;
+        if (!document.body.contains(dail)) return;
+        if (sasaran == null) return;
+        semasa += (sasaran - semasa) * 0.22;
+        if (Math.abs(sasaran - semasa) < 0.05) {
+          semasa = sasaran;
+        } else {
+          bingkai = requestAnimationFrame(lukis);
+        }
+        dail.style.transform = `rotate(${-semasa}deg)`;
+      };
+
+      const pakai = (h, mutlak) => {
+        if (!isFinite(h)) return;
+        sasaran = ((h % 360) + 360) % 360;
+        magnetik = !mutlak;
+        halaEl.textContent = `${sasaran.toFixed(0)}°`;
+        dail.classList.remove("statik");
+        if (!diterima) {
+          diterima = true;
+          amaranEl.className = "notis hijau";
+          amaranEl.innerHTML = "<strong>Kompas langsung aktif.</strong> Pusingkan peranti sehingga jarum kiblat bertemu penunjuk di atas.";
+          notaEl.textContent = mutlak
+            ? "Rujukan: utara sebenar."
+            : "Rujukan: utara magnetik (anggaran). Kalibrasi dengan gerakan angka 8.";
+        } else if (!mutlak) {
+          notaEl.textContent = "Rujukan: utara magnetik (anggaran). Kalibrasi dengan gerakan angka 8.";
+        }
+        if (bingkai == null) bingkai = requestAnimationFrame(lukis);
+      };
+
+      const onOrient = (e) => {
+        if (!document.body.contains(dail)) {
+          window.removeEventListener("deviceorientation", onOrient, true);
+          window.removeEventListener("deviceorientationabsolute", onOrient, true);
+          return;
+        }
+        if (typeof e.webkitCompassHeading === "number" && isFinite(e.webkitCompassHeading)) {
+          pakai(e.webkitCompassHeading, true);
+          return;
+        }
+        if (e.alpha != null && isFinite(e.alpha)) {
+          pakai(360 - Number(e.alpha), !!e.absolute);
+        }
+      };
+
+      const pasang = () => {
+        window.addEventListener("deviceorientationabsolute", onOrient, true);
+        window.addEventListener("deviceorientation", onOrient, true);
+      };
+
+      const adaSokongan = typeof DeviceOrientationEvent !== "undefined";
+      const perluIzin = adaSokongan && typeof DeviceOrientationEvent.requestPermission === "function";
+
+      if (perluIzin) {
+        btnIzin.hidden = false;
+        notaEl.textContent = "iOS memerlukan kebenaran sensor sebelum kompas boleh berpusing.";
+        btnIzin.addEventListener("click", async () => {
+          try {
+            const izin = await DeviceOrientationEvent.requestPermission();
+            if (izin === "granted") {
+              btnIzin.hidden = true;
+              notaEl.textContent = "Menunggu bacaan sensor…";
+              pasang();
+            } else {
+              ctx.toast("Kebenaran sensor ditolak. Kompas kekal statik.", true);
+            }
+          } catch (e) {
+            ctx.toast("Pelayar tidak membenarkan akses sensor.", true);
+          }
+        });
+      } else if (adaSokongan) {
+        pasang();
+        btnIzin.hidden = false;
+        // Desktop atau komputer riba biasanya tiada magnetometer: beri penjelasan
+        // yang jujur, bukan butang yang tidak berbuat apa-apa.
+        btnIzin.addEventListener("click", () => {
+          ctx.toast(
+            "Peranti ini tidak memancarkan bacaan kompas. Buka TUAH pada telefon melalui HTTPS, atau guna bearing ini dengan kompas fizikal.",
+            true
+          );
+        });
+      } else {
+        notaEl.textContent = "Pelayar ini tidak menyokong sensor orientasi. Gunakan kompas fizikal dengan bearing di atas.";
+      }
+
+      // Jika tiada bacaan dalam 2.5 saat, nyatakan dengan jujur bahawa kad ini statik.
+      setTimeout(() => {
+        if (!diterima && document.body.contains(dail)) {
+          notaEl.textContent = perluIzin
+            ? "Tiada bacaan selepas kebenaran sensor — kompas kekal statik dan tidak menjejaki hala peranti."
+            : "Tiada bacaan sensor diterima — kompas kekal statik dan tidak menjejaki hala peranti.";
+          if (btnIzin && !btnIzin.hidden) {
+            btnIzin.textContent = "Sensor kompas tidak tersedia";
+            btnIzin.disabled = true;
+            btnIzin.title = "Peranti ini tiada magnetometer. Buka pada telefon melalui HTTPS untuk kompas langsung.";
+          }
+        }
+      }, 2500);
+
+      // Pengawal manual — satu-satunya cara jujur pada peranti tanpa magnetometer.
+      const slider = root.querySelector("#kompas-slider");
+      const sliderNilai = root.querySelector("#kompas-slider-nilai");
+      if (slider) {
+        slider.addEventListener("input", () => {
+          const h = Number(slider.value);
+          if (!isFinite(h)) return;
+          if (sliderNilai) sliderNilai.textContent = `${h}°`;
+          diterima = true;
+          pakai(h, true);
+          dail.classList.remove("statik");
+          notaEl.textContent = `Hala manual: ${h}° (rujukan utara sebenar, bukan sensor).`;
+          amaranEl.className = "notis";
+          amaranEl.innerHTML =
+            "<strong>Hala peranti ditetapkan secara manual.</strong> Jarum kiblat menunjukkan arah relatif kepada hala yang Tuan tetapkan; ia tidak menjejaki peranti.";
+        });
+      }
+    },
+  };
+
+  // ======================================================== Ibadah — Doa-Doa
+  const doaDoa = {
+    tajuk: "Doa-Doa",
+    inggeris: "Supplications Library",
+    async render(ctx) {
+      let koleksi = null;
+      let kategori = null;
+      let awal = null;
+      let ralat = null;
+
+      try {
+        koleksi = await ctx.api("/api/ibadah/doa/koleksi");
+        const k = (koleksi.koleksi || [])[0];
+        if (k) {
+          kategori = await ctx.api(`/api/ibadah/doa/kategori/${k.id}`);
+          const bab = (kategori.kategori || [])[0];
+          if (bab) awal = await ctx.api(`/api/ibadah/doa/kategori/${k.id}/${bab.id}?had=8`);
+        }
+      } catch (e) {
+        ralat = e;
+      }
+
+      if (ralat) {
+        return `<div class="grid-papan">
+          <div class="stack">
+            ${gagalIbadah(mesejRalat(ralat), "OpenDua mungkin mengehadkan permintaan (60/minit).")}
+          </div>
+          <section class="panel">
+            <div class="panel-kepala"><h2>Sumber</h2><span class="meta">OpenDua</span></div>
+            <div class="panel-isi">
+              <p class="halus">Perpustakaan doa ini menggunakan <a href="https://opendua.org" target="_blank" rel="noopener">OpenDua</a>
+              (koleksi Hisn al-Muslim). Teks Arab, transliterasi dan terjemahan tidak diubah oleh TUAH.</p>
+            </div>
+          </section>
+        </div>`;
+      }
+
+      const k = (koleksi.koleksi || [])[0];
+      if (!k) return gagalIbadah("Senarai koleksi kosong.", "OpenDua tidak memulangkan sebarang koleksi.");
+
+      const senaraiBab = kategori.kategori || [];
+      const babAwal = senaraiBab[0] || null;
+      const simpanan = simpananDoa();
+      DOA_AWAL = (awal && awal.entri) || [];
+
+      const kadAwal = DOA_AWAL.map((e) => kadDoa(e, !!simpanan[e.id])).join("");
+      const kosongAwal = `<div class="kosong"><strong>Tiada doa dimuatkan</strong>Pilih bab lain atau gunakan carian.</div>`;
+
+      return `
+      <div class="grid-papan" data-koleksi="${esc(k.id)}" data-bab="${esc(babAwal ? babAwal.id : "")}" data-tajuk="${esc(babAwal ? babAwal.tajuk : "")}">
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-kepala">
+              <h2 id="tajuk-kandungan">${esc(babAwal ? babAwal.tajuk : k.tajuk)}</h2>
+              <span class="meta" id="meta-kandungan">${esc(awal ? awal.jumlah + " doa" : "")}</span>
+            </div>
+            <div class="panel-isi">
+              <form class="carian-doa" id="carian-doa">
+                <input id="q-doa" type="search" placeholder="Cari doa (contoh: tidur, perjalanan, kesihatan)…" autocomplete="off">
+                <button class="btn btn-utama" type="submit">Cari</button>
+              </form>
+
+              <div class="doa-tab" role="tablist">
+                <button class="tab aktif" data-tab="bab" role="tab">Kandungan bab</button>
+                <button class="tab" data-tab="simpanan" role="tab">Simpanan (<span id="kira-simpanan">${Object.keys(simpanan).length}</span>)</button>
+              </div>
+
+              <div id="hasil-doa" class="hasil-doa" aria-live="polite">
+                ${kadAwal || kosongAwal}
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-kepala"><h2>Bab</h2><span class="meta">${senaraiBab.length} bab</span></div>
+            <div class="panel-isi">
+              <div class="medan">
+                <label for="tapis-bab">Tapis bab</label>
+                <input id="tapis-bab" type="search" placeholder="Contoh: tidur, solat, perjalanan" autocomplete="off">
+              </div>
+              <div class="senarai-bab" id="senarai-bab">
+                ${senaraiBab.map((b) => `
+                  <button class="bab-item${babAwal && b.id === babAwal.id ? " aktif" : ""}" data-bab-id="${esc(b.id)}" data-bab-tajuk="${esc(b.tajuk)}">
+                    <span class="bab-nombor mono">${String(b.nombor).padStart(3, "0")}</span>
+                    <span class="bab-teks">${esc(b.tajuk)}</span>
+                    <span class="bab-kira mono">${esc(b.bilangan)}</span>
+                  </button>`).join("")}
+              </div>
+              <p class="kecil samar" id="tapis-kira" style="margin:10px 0 0"></p>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-kepala"><h2>Sumber &amp; Lesen</h2><span class="meta">OpenDua</span></div>
+            <div class="panel-isi">
+              <p class="halus kecil" style="line-height:1.7">
+                Koleksi <strong>${esc(k.tajuk)}</strong> — ${esc(k.bilangan_bab)} bab, ${esc(k.bilangan_entri)} entri.
+                Teks Arab, transliterasi dan terjemahan dipaparkan seperti asal daripada
+                <a href="${esc(koleksi.sumber.url)}" target="_blank" rel="noopener">OpenDua</a>.
+                Lesen data: <a href="${esc(koleksi.sumber.lesen)}" target="_blank" rel="noopener">OpenDua Data Licence</a>.
+              </p>
+              <p class="kecil samar" style="margin-top:10px">TUAH tidak menambah, memendekkan atau menterjemah semula teks doa.
+              Tiada darjat kesahihan yang direka; rujukan nombor adalah seperti dalam sumber.</p>
+            </div>
+          </section>
+        </div>
+      </div>`;
+    },
+
+    async selepas(root, ctx) {
+      const papan = root.querySelector("[data-koleksi]") || root;
+      const koleksi = papan.dataset.koleksi;
+      const hasil = root.querySelector("#hasil-doa");
+      const tajukEl = root.querySelector("#tajuk-kandungan");
+      const metaEl = root.querySelector("#meta-kandungan");
+      const kiraSimpanan = root.querySelector("#kira-simpanan");
+      if (!hasil || !koleksi) return;
+
+      DOA_AWAL.forEach((e) => DOA_INGAT.set(e.id, e));
+
+      const setKira = () => {
+        if (kiraSimpanan) kiraSimpanan.textContent = String(Object.keys(simpananDoa()).length);
+      };
+
+      const rangka = (n) => Array.from({ length: n }).map(() => `
+        <div class="doa-kad rangka-kad" aria-hidden="true">
+          <div class="rangka" style="width:44%;height:12px"></div>
+          <div class="rangka" style="width:100%;height:26px;margin-top:14px"></div>
+          <div class="rangka" style="width:92%;height:26px;margin-top:6px"></div>
+          <div class="rangka" style="width:70%;height:12px;margin-top:14px"></div>
+        </div>`).join("");
+
+      const simpanTeks = async (id) => {
+        const e = DOA_INGAT.get(id);
+        if (!e) return;
+        const teks = (e.dua || []).map((d) => [d.arab, d.transliterasi, d.terjemahan].filter(Boolean).join("\n\n")).join("\n\n———\n\n");
+        const penuh = `${teks}\n\nSumber: Hisn al-Muslim${e.sumber_rujukan ? " No. " + e.sumber_rujukan : ""} (OpenDua)`;
+        try {
+          await navigator.clipboard.writeText(penuh);
+          ctx.toast("Teks doa disalin.");
+        } catch (err) {
+          const ta = document.createElement("textarea");
+          ta.value = penuh;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+            ctx.toast("Teks doa disalin.");
+          } catch (e2) {
+            ctx.toast("Pelayar menyekat salinan. Pilih teks secara manual.", true);
+          }
+          document.body.removeChild(ta);
+        }
+      };
+
+      const toggleSimpan = (btn, id) => {
+        const e = DOA_INGAT.get(id);
+        if (!e) return;
+        const s = simpananDoa();
+        if (s[id]) {
+          delete s[id];
+          btn.textContent = "Simpan";
+          btn.classList.remove("btn-utama");
+          btn.setAttribute("aria-pressed", "false");
+          ctx.toast("Simpanan dibuang.");
+        } else {
+          s[id] = Object.assign({}, e, { ts: Date.now() });
+          btn.textContent = "Tersimpan";
+          btn.classList.add("btn-utama");
+          btn.setAttribute("aria-pressed", "true");
+          ctx.toast("Doa disimpan pada peranti ini.");
+        }
+        if (Object.keys(s).length > 200) {
+          const tertua = Object.values(s).sort((a, b) => (a.ts || 0) - (b.ts || 0))[0];
+          if (tertua) delete s[tertua.id];
+        }
+        tulisStoran(window.localStorage, IBADAH_SIMPANAN, s);
+        setKira();
+      };
+
+      const muatBab = async (id, tajuk, mula, tambah) => {
+        if (!tambah) {
+          tajukEl.textContent = tajuk;
+          hasil.innerHTML = rangka(3);
+        }
+        try {
+          const d = await ctx.api(`/api/ibadah/doa/kategori/${koleksi}/${id}?mula=${mula || 0}&had=8`);
+          const s = simpananDoa();
+          const kad = d.entri.map((e) => {
+            DOA_INGAT.set(e.id, e);
+            return kadDoa(e, !!s[e.id]);
+          }).join("");
+          if (tambah) {
+            const lama = hasil.querySelector("#muat-lagi");
+            if (lama) lama.remove();
+            hasil.insertAdjacentHTML("beforeend", kad);
+          } else {
+            hasil.innerHTML = (d.had_kadar
+              ? '<div class="notis"><strong>Had kadar OpenDua dicapai.</strong><br>Sebahagian doa belum dimuatkan. Cuba lagi sebentar.</div>'
+              : "") + (kad || `<div class="kosong"><strong>Tiada entri</strong>Bab ini tiada teks doa yang dapat dipaparkan.</div>`);
+          }
+          metaEl.textContent = `${d.jumlah} doa dalam bab ini`;
+          const baki = d.jumlah - ((d.mula || 0) + d.entri.length);
+          if (!d.lengkap && d.entri.length) {
+            hasil.insertAdjacentHTML("beforeend", `<button class="btn doa-muat-lagi" id="muat-lagi" data-bab="${esc(id)}" data-tajuk="${esc(tajuk)}" data-mula="${(d.mula || 0) + d.entri.length}">Muat lagi (${baki} baki)</button>`);
+          }
+          root.dataset.bab = id;
+          root.dataset.tajuk = tajuk;
+          papan.dataset.bab = id;
+          papan.dataset.tajuk = tajuk;
+        } catch (e) {
+          if (tambah) {
+            ctx.toast(mesejRalat(e), true);
+          } else {
+            hasil.innerHTML = `<div class="notis bahaya"><strong>Bab tidak dapat dimuatkan.</strong><br>${esc(mesejRalat(e))}</div>
+              <button class="btn" id="cuba-bab" data-bab="${esc(id)}" data-tajuk="${esc(tajuk)}" style="margin-top:12px">Cuba lagi</button>`;
+          }
+        }
+      };
+
+      const cariDoa = async (q) => {
+        tajukEl.textContent = `Carian: “${q}”`;
+        metaEl.textContent = "";
+        hasil.innerHTML = rangka(2);
+        try {
+          const d = await ctx.api(`/api/ibadah/doa/carian?q=${encodeURIComponent(q)}&had=10`);
+          const s = simpananDoa();
+          const kad = d.entri.map((e) => {
+            DOA_INGAT.set(e.id, e);
+            return kadDoa(e, !!s[e.id]);
+          }).join("");
+          hasil.innerHTML = kad || `<div class="kosong"><strong>Tiada padanan</strong>Cuba kata kunci lain, contoh: “tidur”, “musafir”, “hujan”.</div>`;
+          if (d.had_kadar) {
+            hasil.insertAdjacentHTML("afterbegin", '<div class="notis"><strong>Had kadar OpenDua dicapai.</strong><br>Hasil dipaparkan sebahagian sahaja.</div>');
+          }
+          metaEl.textContent = `${d.jumlah} padanan · ${d.entri.length} dipaparkan`;
+        } catch (e) {
+          hasil.innerHTML = `<div class="notis bahaya"><strong>Carian gagal.</strong><br>${esc(mesejRalat(e))}</div>
+            <button class="btn" id="cuba-cari" data-q="${esc(q)}" style="margin-top:12px">Cuba lagi</button>`;
+        }
+      };
+
+      const paparSimpanan = () => {
+        const s = simpananDoa();
+        const senarai = Object.values(s).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+        tajukEl.textContent = "Doa Simpanan";
+        metaEl.textContent = `${senarai.length} simpanan pada peranti ini`;
+        if (!senarai.length) {
+          hasil.innerHTML = `<div class="kosong"><strong>Belum ada simpanan</strong>Tekan “Simpan” pada mana-mana doa untuk menyimpannya dalam pelayar ini.</div>`;
+          return;
+        }
+        senarai.forEach((e) => DOA_INGAT.set(e.id, e));
+        hasil.innerHTML = senarai.map((e) => kadDoa(e, true)).join("");
+      };
+
+      // --------------------------------------------------------- interaksi
+      const borang = root.querySelector("#carian-doa");
+      if (borang) {
+        borang.addEventListener("submit", (ev) => {
+          ev.preventDefault();
+          const q = root.querySelector("#q-doa").value.trim();
+          if (q.length < 2) {
+            ctx.toast("Masukkan sekurang-kurangnya 2 aksara.", true);
+            return;
+          }
+          cariDoa(q);
+        });
+      }
+
+      root.querySelectorAll("#senarai-bab .bab-item").forEach((b) => {
+        b.addEventListener("click", () => {
+          root.querySelectorAll("#senarai-bab .bab-item").forEach((x) => x.classList.remove("aktif"));
+          b.classList.add("aktif");
+          root.querySelectorAll(".doa-tab .tab").forEach((x) => x.classList.toggle("aktif", x.dataset.tab === "bab"));
+          muatBab(b.dataset.babId, b.dataset.babTajuk, 0, false);
+        });
+      });
+
+      const tapis = root.querySelector("#tapis-bab");
+      if (tapis) {
+        tapis.addEventListener("input", () => {
+          const q = tapis.value.trim().toLowerCase();
+          let nampak = 0;
+          root.querySelectorAll("#senarai-bab .bab-item").forEach((b) => {
+            const padan = !q || b.dataset.babTajuk.toLowerCase().includes(q);
+            b.hidden = !padan;
+            if (padan) nampak += 1;
+          });
+          const kira = root.querySelector("#tapis-kira");
+          if (kira) kira.textContent = q ? `${nampak} bab sepadan` : "";
+        });
+      }
+
+      root.querySelectorAll(".doa-tab .tab").forEach((t) => {
+        t.addEventListener("click", () => {
+          root.querySelectorAll(".doa-tab .tab").forEach((x) => x.classList.remove("aktif"));
+          t.classList.add("aktif");
+          if (t.dataset.tab === "simpanan") {
+            paparSimpanan();
+          } else {
+            muatBab(papan.dataset.bab, papan.dataset.tajuk, 0, false);
+          }
+        });
+      });
+
+      hasil.addEventListener("click", (ev) => {
+        const salin = ev.target.closest("[data-salin]");
+        if (salin) { simpanTeks(salin.dataset.salin); return; }
+        const simpan = ev.target.closest("[data-simpan]");
+        if (simpan) { toggleSimpan(simpan, simpan.dataset.simpan); return; }
+        const lagi = ev.target.closest("#muat-lagi");
+        if (lagi) { muatBab(lagi.dataset.bab, lagi.dataset.tajuk, Number(lagi.dataset.mula), true); return; }
+        const cuba = ev.target.closest("#cuba-bab");
+        if (cuba) { muatBab(cuba.dataset.bab, cuba.dataset.tajuk, 0, false); return; }
+        const cubaCari = ev.target.closest("#cuba-cari");
+        if (cubaCari) { cariDoa(cubaCari.dataset.q); }
+      });
+
+      setKira();
+    },
+  };
+
+  function kadDoa(entri, disimpan) {
+    const dua = (entri.dua || []).map((d) => `
+      <div class="doa-teks">
+        <p class="doa-arab" dir="rtl" lang="ar">${esc(d.arab)}</p>
+        ${d.transliterasi ? `<p class="doa-transliterasi">${esc(d.transliterasi)}</p>` : ""}
+        ${d.terjemahan ? `<p class="doa-terjemahan">${esc(d.terjemahan)}</p>` : ""}
+      </div>`).join("");
+    const arahan = (entri.arahan || []).map((a) => `<p class="doa-arahan">${esc(a)}</p>`).join("");
+    const tag = (entri.tag || []).slice(0, 3).map((t) => `<span class="tanda-fasa">${esc(t)}</span>`).join("");
+    return `
+    <article class="doa-kad" data-entri="${esc(entri.id)}">
+      <header class="doa-kepala">
+        <h3>${esc(entri.tajuk)}</h3>
+        ${entri.sumber_rujukan ? `<span class="pil">No. ${esc(entri.sumber_rujukan)}</span>` : ""}
+      </header>
+      ${arahan}
+      ${dua}
+      <footer class="doa-kaki">
+        <span class="kecil samar">Hisn al-Muslim · OpenDua ${tag}</span>
+        <div class="baris-aksi">
+          ${entri.audio && entri.audio.url ? `<audio class="doa-audio" controls preload="none" src="${esc(entri.audio.url)}"></audio>` : ""}
+          <button class="btn btn-kecil" data-salin="${esc(entri.id)}">Salin</button>
+          <button class="btn btn-kecil${disimpan ? " btn-utama" : ""}" data-simpan="${esc(entri.id)}" aria-pressed="${disimpan ? "true" : "false"}">${disimpan ? "Tersimpan" : "Simpan"}</button>
+        </div>
+      </footer>
+    </article>`;
+  }
+
+  function simpananDoa() {
+    const s = bacaStoran(window.localStorage, IBADAH_SIMPANAN);
+    return s && typeof s === "object" && !Array.isArray(s) ? s : {};
+  }
+
   window.Views = {
     "balai-utama": balaiUtama,
     warkah: warkah,

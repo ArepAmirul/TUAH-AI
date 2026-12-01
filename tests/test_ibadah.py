@@ -503,3 +503,18 @@ def test_css_mempunyai_gaya_ibadah():
     for kelas in (".solat-baris", ".kompas-bekas", ".doa-arab", ".senarai-bab"):
         assert kelas in css
     assert '"Amiri"' in css  # fon Arab ditambah tanpa mengganti fon sedia ada
+
+
+def test_css_memaksa_widget_natif_gelap():
+    """Regresi: popup <select> Windows dilukis putih dengan teks gading.
+
+    `color-scheme: dark` mesti ada pada :root (bukan hanya pada satu komponen)
+    supaya semua popup natif — select, pemilih tarikh/masa, audio, autofill —
+    kekal boleh dibaca pada tema gelap.
+    """
+    css = (AKAR / "frontend" / "css" / "tuah.css").read_text(encoding="utf-8")
+    akar = css[css.index(":root {"): css.index("}", css.index(":root {"))]
+    assert "color-scheme: dark" in akar
+    assert "select option" in css and "background-color" in css
+    assert "-webkit-autofill" in css
+    assert "audio::-webkit-media-controls-panel" in css

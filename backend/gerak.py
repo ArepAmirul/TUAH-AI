@@ -48,7 +48,7 @@ ARAHAN: dict[str, dict] = {
     },
     "notifikasi.hantar": {
         "keterangan": "Hantar mesej Telegram kepada Tuan (GERAK-02).",
-        "status": "belum",
+        "status": "aktif",
         "risiko": "perlu_perkenan",
     },
     "audit.senarai": {
@@ -106,6 +106,72 @@ def risiko(command: str) -> str:
     return ARAHAN.get(command, {}).get("risiko", "ditolak")
 
 
+def telegram_konfigurasi() -> dict:
+    """Token dan chat untuk notifikasi keluar. Token tidak pernah dipaparkan."""
+    return {
+        "token": os.environ.get("TUAH_TELEGRAM_TOKEN", "").strip(),
+        "chat_id": os.environ.get("TUAH_TELEGRAM_CHAT_ID", "").strip(),
+    }
+
+
+def hantar_telegram(teks_mesej: str) -> dict:
+    """Hantar satu mesej keluar melalui Bot API (sendMessage sahaja — tiada getUpdates)."""
+    konf = telegram_konfigurasi()
+    if not konf["token"] or not konf["chat_id"]:
+        raise GerakRalat(
+            "Notifikasi Telegram belum dikonfigurasi: TUAH_TELEGRAM_TOKEN dan "
+            "TUAH_TELEGRAM_CHAT_ID tiada dalam .env.",
+            kod=503,
+        )
+    if not teks_mesej.strip():
+        raise GerakRalat("Teks notifikasi kosong.", kod=400)
+
+    muatan = {
+        "chat_id": konf["chat_id"],
+        "text": teks_mesej[:3900],
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{konf['token']}/sendMessage",
+        data=json.dumps(muatan, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "TUAH-GERAK/1"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 - hos tetap
+            badan = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        butiran = exc.read().decode("utf-8", "replace")[:300]
+        raise GerakRalat(f"Telegram menolak notifikasi (HTTP {exc.code}).", kod=exc.code, butiran=butiran) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise GerakRalat("Telegram tidak dapat dihubungi.", kod=502, butiran=str(exc)[:200]) from exc
+
+    if not badan.get("ok"):
+        raise GerakRalat(
+            str(badan.get("description") or "Telegram menolak notifikasi."),
+            kod=400,
+            butiran=json.dumps(badan)[:300],
+        )
+    hasil = badan.get("result") or {}
+    return {
+        "ok": True,
+        "kod": 200,
+        "status": "ok",
+        "command": "notifikasi.hantar",
+        "workflow": "GERAK-02",
+        "mesej": "Notifikasi telah dihantar kepada Tuan.",
+        "hasil": {
+            "message_id": hasil.get("message_id"),
+            "chat_id": (hasil.get("chat") or {}).get("id"),
+            "tarikh": hasil.get("date"),
+        },
+        "masa_myt": personality.masa_sekarang().isoformat(timespec="seconds"),
+        "log_id": "gerak02-" + uuid.uuid4().hex[:12],
+        "aktor": "hermes-web",
+    }
+
+
 def hantar(command: str, params: dict | None = None) -> dict:
     """Hantar satu arahan ke n8n dan pulangkan sampul jawapan yang disahkan."""
     konf = konfigurasi()
@@ -116,6 +182,10 @@ def hantar(command: str, params: dict | None = None) -> dict:
         )
     if command not in ARAHAN:
         raise GerakRalat(f"Arahan tidak dikenali oleh TUAH: {command}", kod=400)
+
+    # GERAK-02: notifikasi keluar melalui Bot API terus (sendMessage — tiada pengundi getUpdates).
+    if command == "notifikasi.hantar":
+        return hantar_telegram(str((params or {}).get("teks") or (params or {}).get("text") or ""))
 
     muatan = {
         "command": command,
