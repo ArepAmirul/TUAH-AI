@@ -242,6 +242,7 @@
 
       const btnBaca = root.querySelector("#btn-baca");
       btnBaca.addEventListener("click", () => {
+        if (window.Suara) window.Suara.bangunkan();
         baca = !baca;
         btnBaca.setAttribute("aria-pressed", String(baca));
         btnBaca.classList.toggle("btn-utama", baca);
@@ -251,6 +252,18 @@
 
       const panggilan = (ctx && ctx.identiti && ctx.identiti.panggilan) || "Tuan";
       let sedangHantar = false;
+      let kawalan = null;
+
+      function gelembung(peranan, isi, samar) {
+        const el = document.createElement("div");
+        el.className = "mesej " + (peranan === "tuah" ? "tuah" : "pengguna");
+        el.innerHTML =
+          `<div class="peranan">${peranan === "tuah" ? "TUAH" : esc(panggilan)}</div>` +
+          `<div class="isi${samar ? " samar" : ""}">${peranan === "tuah" ? mdRingkas(isi) : esc(isi)}</div>`;
+        aliran.appendChild(el);
+        aliran.scrollTop = aliran.scrollHeight;
+        return el;
+      }
 
       async function hantar() {
         if (sedangHantar) return;
@@ -259,49 +272,98 @@
           ctx.toast("Tulis mesej dahulu, " + panggilan + ".", true);
           return;
         }
+        if (baca && window.Suara) window.Suara.bangunkan();
         sedangHantar = true;
         teks.value = "";
-        const gelembung = document.createElement("div");
-        gelembung.className = "mesej pengguna";
-        gelembung.innerHTML = `<div class="peranan">${esc(panggilan)}</div><div class="isi">${esc(isi)}</div>`;
-        aliran.appendChild(gelembung);
+        gelembung("pengguna", isi);
 
-        const menunggu = document.createElement("div");
-        menunggu.className = "mesej tuah";
-        menunggu.innerHTML = `<div class="peranan">TUAH</div><div class="isi samar">Menimbang…</div>`;
-        aliran.appendChild(menunggu);
-        aliran.scrollTop = aliran.scrollHeight;
+        const menunggu = gelembung("tuah", "Menimbang…", true);
+        const isiEl = menunggu.querySelector(".isi");
+        const btnHantar = borang.querySelector('button[type="submit"]');
+        const labelAsal = btnHantar ? btnHantar.textContent : "Hantar";
+
+        let terkumpul = "";
+        let ralat = null;
         if (window.Nadi) window.Nadi.setKeadaan("menimbang");
 
-        const isiEl = menunggu.querySelector(".isi");
-        try {
-          const hasil = await ctx.post("/api/warkah", { mesej: isi });
-          const balasan = hasil && hasil.balasan ? String(hasil.balasan).trim() : "";
-          if (!balasan) throw new Error("Pelayan memulangkan jawapan kosong");
-          isiEl.innerHTML = mdRingkas(balasan);
-          isiEl.classList.remove("samar");
-          if (hasil.status !== "selesai") {
+        const tangani = (ev) => {
+          if (!ev || !ev.jenis) return;
+          if (ev.jenis === "kepingan") {
+            terkumpul += ev.teks || "";
+            isiEl.classList.remove("samar");
+            isiEl.innerHTML = mdRingkas(terkumpul);
+            aliran.scrollTop = aliran.scrollHeight;
+            if (window.Nadi) window.Nadi.setKeadaan("melaksanakan");
+          } else if (ev.jenis === "selesai") {
+            if (ev.balasan) {
+              terkumpul = String(ev.balasan);
+              isiEl.innerHTML = mdRingkas(terkumpul);
+            }
+            isiEl.classList.remove("samar");
+          } else if (ev.jenis === "ralat") {
+            ralat = ev.mesej || "Warkah gagal diproses.";
+            terkumpul = ralat;
+            isiEl.innerHTML = mdRingkas(ralat);
             isiEl.classList.add("samar");
-            ctx.toast(balasan, true);
-            if (window.Nadi) window.Nadi.setKeadaan("gangguan");
-          } else if (baca && window.Suara) {
-            window.Suara.sebut(balasan);
+            ctx.toast(ralat, true);
           }
+        };
+
+        try {
+          if (typeof ctx.aliran === "function") {
+            if (btnHantar) {
+              // Butang jadi Henti. Jenis ditukar kepada "button": jika kekal
+              // "submit", pengesahan `required` pada textarea yang sudah kosong
+              // menyekat acara submit, jadi butang Henti tidak berbuat apa-apa.
+              btnHantar.textContent = "Henti";
+              btnHantar.type = "button";
+              btnHantar.addEventListener("click", () => { if (kawalan) kawalan.henti(); }, { once: true });
+            }
+            const saluran = ctx.aliran("/api/warkah/aliran", { mesej: isi }, { onPeristiwa: tangani });
+            kawalan = saluran; // dibaca oleh pengendali submit untuk Henti
+            await saluran.janji;
+          } else {
+            // Pelayar dengan JS lama daripada cache: laluan bukan aliran masih sah.
+            const hasil = await ctx.post("/api/warkah", { mesej: isi });
+            tangani({
+              jenis: hasil.status === "selesai" ? "selesai" : "ralat",
+              balasan: hasil.balasan,
+              mesej: hasil.balasan,
+            });
+          }
+          if (!terkumpul.trim()) throw new Error("Pelayan memulangkan jawapan kosong");
+          if (!ralat && baca && window.Suara) window.Suara.sebut(terkumpul);
         } catch (e) {
-          isiEl.textContent =
-            "Mohon maaf, " + panggilan + ". Warkah tidak dapat diselesaikan: " +
-            (e.message || "ralat tidak diketahui") + ". Butiran disimpan dalam log pelayan dan audit.";
-          isiEl.classList.remove("samar");
-          ctx.toast("Warkah gagal: " + (e.message || "ralat"), true);
-          if (window.Nadi) window.Nadi.setKeadaan("gangguan");
+          if (e && e.name === "AbortError") {
+            isiEl.classList.remove("samar");
+            if (!terkumpul.trim()) isiEl.textContent = "Dihentikan oleh " + panggilan + ".";
+            ctx.toast("Warkah dihentikan.", false);
+          } else {
+            isiEl.textContent =
+              "Mohon maaf, " + panggilan + ". Warkah tidak dapat diselesaikan: " +
+              (e.message || "ralat tidak diketahui") + ". Butiran disimpan dalam log pelayan dan audit.";
+            isiEl.classList.remove("samar");
+            ctx.toast("Warkah gagal: " + (e.message || "ralat"), true);
+            if (window.Nadi) window.Nadi.setKeadaan("gangguan");
+          }
         } finally {
           sedangHantar = false;
+          kawalan = null;
+          if (btnHantar) {
+            btnHantar.textContent = labelAsal;
+            btnHantar.type = "submit";
+          }
           aliran.scrollTop = aliran.scrollHeight;
+          if (window.Nadi) window.Nadi.setKeadaan(ralat ? "gangguan" : "bersedia");
         }
       }
 
       borang.addEventListener("submit", (ev) => {
         ev.preventDefault();
+        if (sedangHantar) {
+          if (kawalan) kawalan.henti();
+          return;
+        }
         hantar().catch((e) => {
           ctx.toast("Warkah gagal: " + (e.message || "ralat"), true);
           sedangHantar = false;
@@ -2219,9 +2281,6 @@ x-tuah-token: &lt;token&gt;
     "balai-bicara": balaiBicara,
     siaga: siaga,
     istiadat: istiadat,
-    "waktu-solat": waktuSolat,
-    kiblat: kiblat,
-    "doa-doa": doaDoa,
     pustaka: {
       tajuk: "Pustaka", inggeris: "Academic Assistant",
       async render() {
