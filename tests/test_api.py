@@ -16,7 +16,7 @@ def test_kesihatan_dan_identiti(klien):
     assert i["nama_sistem"] == "TUAH Intelligence System"
     assert i["moto"].startswith("Berakal dalam tindakan")
     assert [m["id"] for m in i["modul"]][:2] == ["balai-utama", "warkah"]
-    assert len(i["modul"]) == 16
+    assert len(i["modul"]) == 19  # 16 modul asal + 3 modul Ibadah
 
 
 def test_tindakan_auto_dilaksanakan(klien):

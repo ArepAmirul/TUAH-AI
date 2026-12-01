@@ -76,4 +76,8 @@ MODUL = [
     ("balai-bicara", "Balai Bicara", "Voice Assistant", "aktif"),
     ("siaga", "Siaga", "System Monitor", "aktif"),
     ("istiadat", "Istiadat", "Settings", "aktif"),
+    # Ibadah — waktu solat JAKIM, kiblat dan perpustakaan doa.
+    ("waktu-solat", "Waktu Solat", "Prayer Times", "aktif"),
+    ("kiblat", "Kiblat", "Qibla Compass", "aktif"),
+    ("doa-doa", "Doa-Doa", "Supplications Library", "aktif"),
 ]

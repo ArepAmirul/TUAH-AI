@@ -79,6 +79,7 @@
   // --------------------------------------------------------------- nav
   const KUMPULAN = [
     { nama: "Teras", id: ["balai-utama", "warkah", "amanah", "waktu", "khazanah"] },
+    { nama: "Ibadah", id: ["waktu-solat", "kiblat", "doa-doa"] },
     { nama: "Pertahanan", id: ["benteng", "siaga", "istiadat"] },
     { nama: "Bidang", id: ["gerak", "perbendaharaan", "pustaka", "musafir", "bengkel", "utusan", "wawasan", "balai-bicara"] },
   ];
