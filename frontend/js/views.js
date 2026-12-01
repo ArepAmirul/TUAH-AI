@@ -1584,8 +1584,6 @@ x-tuah-token: &lt;token&gt;
       const huruf = [["U", 0], ["TL", 45], ["T", 90], ["TG", 135], ["S", 180], ["BD", 225], ["B", 270], ["BL", 315]]
         .map(([t, a]) => `<text x="200" y="70" transform="rotate(${a} 200 200)" class="kompas-huruf">${t}</text>`).join("");
 
-      const tempat = zon && asal && asal.indexOf("Pusat zon") === 0 ? zon : null;
-
       return `
       <div class="grid-papan">
         <div class="stack">
@@ -1656,7 +1654,7 @@ x-tuah-token: &lt;token&gt;
               <p class="halus">${esc(data.mata_angin)} daripada utara benar.</p>
               <p class="label" style="margin-top:18px">Koordinat</p>
               <p class="mono halus">${Number(data.koordinat.lat).toFixed(4)}, ${Number(data.koordinat.lon).toFixed(4)}</p>
-              <p class="kecil samar" style="margin-top:6px">${esc(asal || "GPS")}${tempat ? ` · ${esc(tempat)}` : ""}</p>
+              <p class="kecil samar" style="margin-top:6px">${esc(asal || "GPS")}</p>
               <p class="label" style="margin-top:18px">Kaedah</p>
               <p class="halus kecil">${esc(data.kaedah)}</p>
             </div>
