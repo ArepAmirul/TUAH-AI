@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import briefing, chat, gerak, personality, policy, store
+from . import briefing, chat, gerak, ibadah, personality, policy, store
 from .config import (
     FRONTEND_DIR,
     IDENTITI_BUDAYA,
@@ -346,6 +346,82 @@ async def suara_keadaan(k: KeadaanSuara) -> dict:
     return mesin.snapshot()
 
 
+# ----------------------------------------------------------------- Ibadah
+# Integrasi luar (solat.my, AlAdhan, OpenDua) semuanya dalam backend/ibadah.py.
+# Laluan di sini hanya memetakan ralat penyedia kepada JSON yang konsisten.
+async def _ibadah(panggilan, *args, **kwargs) -> dict:
+    try:
+        return await panggilan(*args, **kwargs)
+    except ibadah.RalatIbadah as exc:
+        raise HTTPException(status_code=exc.kod, detail=exc.ke_dict()) from exc
+
+
+@app.get("/api/ibadah/lokasi")
+async def ibadah_lokasi() -> dict:
+    """Senarai zon waktu solat Malaysia (dikumpul mengikut negeri)."""
+    return await _ibadah(ibadah.lokasi)
+
+
+@app.get("/api/ibadah/waktu-solat")
+async def ibadah_waktu_solat(
+    latitude: float | None = None,
+    longitude: float | None = None,
+    zon: str | None = None,
+    segarkan: bool = False,
+) -> dict:
+    """Waktu solat hari ini daripada JAKIM melalui solat.my.
+
+    Sama ada `latitude`+`longitude` (zon dikesan automatik) atau `zon` manual.
+    """
+    if segarkan:
+        ibadah.kosongkan_cache()
+    return await _ibadah(ibadah.waktu_solat, latitude, longitude, zon)
+
+
+@app.get("/api/ibadah/waktu-solat/bulanan")
+async def ibadah_waktu_bulanan(zon: str, bulan: int | None = None, segarkan: bool = False) -> dict:
+    """Jadual sebulan bagi satu zon (tahun semasa sahaja, had solat.my)."""
+    if segarkan:
+        ibadah.kosongkan_cache()
+    return await _ibadah(ibadah.jadual_bulanan, zon, bulan)
+
+
+@app.get("/api/ibadah/kiblat")
+async def ibadah_kiblat(latitude: float | None = None, longitude: float | None = None) -> dict:
+    """Bearing kiblat (darjah dari Utara benar) daripada AlAdhan."""
+    return await _ibadah(ibadah.kiblat, latitude, longitude)
+
+
+@app.get("/api/ibadah/doa/koleksi")
+async def ibadah_doa_koleksi() -> dict:
+    return await _ibadah(ibadah.doa_koleksi)
+
+
+@app.get("/api/ibadah/doa/kategori/{koleksi}")
+async def ibadah_doa_kategori(koleksi: str) -> dict:
+    return await _ibadah(ibadah.doa_kategori, koleksi)
+
+
+@app.get("/api/ibadah/doa/kategori/{koleksi}/{kategori}")
+async def ibadah_doa_entri_kategori(koleksi: str, kategori: str, mula: int = 0, had: int = 12) -> dict:
+    return await _ibadah(ibadah.doa_entri_kategori, koleksi, kategori, mula, had)
+
+
+@app.get("/api/ibadah/doa/entri/{entri}")
+async def ibadah_doa_entri(entri: str) -> dict:
+    return await _ibadah(ibadah.doa_entri, entri)
+
+
+@app.get("/api/ibadah/doa/carian")
+async def ibadah_doa_carian(q: str, had: int = 10) -> dict:
+    return await _ibadah(ibadah.doa_carian, q, had)
+
+
+@app.get("/api/ibadah/doa/tag")
+async def ibadah_doa_tag() -> dict:
+    return await _ibadah(ibadah.doa_tag)
+
+
 @app.get("/favicon.ico")
 async def favicon() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "assets" / "favicon.svg", media_type="image/svg+xml")
@@ -400,7 +476,13 @@ async def aset_tanpa_cache(request: Request, call_next):
 @app.exception_handler(404)
 async def halaman_404(request: Request, exc: Exception) -> JSONResponse | FileResponse:
     if request.url.path.startswith("/api"):
-        return JSONResponse({"detail": "Laluan API tidak dijumpai."}, status_code=404)
+        # Kekalkan detail daripada HTTPException (contoh: zon solat tidak dijumpai)
+        # supaya mesej penyedia tidak ditelan oleh pengendali lalai.
+        detail = getattr(exc, "detail", None)
+        return JSONResponse(
+            {"detail": detail if detail is not None else "Laluan API tidak dijumpai."},
+            status_code=404,
+        )
     return FileResponse(FRONTEND_DIR / "index.html")
 
 

@@ -70,7 +70,8 @@ tuah-ai/
 │   ├── personality.py  Persona, protokol bahasa, peribahasa disahkan, waktu Malaysia
 │   ├── briefing.py     Taklimat Wawasan (cuaca Open-Meteo sebenar, jadual, tugasan)
 │   ├── chat.py         Warkah → API serasi OpenAI, tanpa mendakwa kejayaan palsu
-│   └── gerak.py        Klien n8n: arahan berautentikasi, pemetaan ralat, daftar arahan
+│   ├── gerak.py        Klien n8n: arahan berautentikasi, pemetaan ralat, daftar arahan
+│   └── ibadah.py       Waktu solat (solat.my/JAKIM), kiblat (AlAdhan), doa (OpenDua)
 ├── utusan/             Bot Telegram (UTUSAN): penghala, klien Bot API, klien TUAH, ujian langsung
 ├── gerak/              Enjin automasi: sumber workflow SDK + kontrak + bukti ujian
 ├── frontend/
@@ -78,10 +79,10 @@ tuah-ai/
 │   ├── css/tuah.css    Sistem visual "Futuristic Malay Royal Intelligence"
 │   ├── js/core.js      Nadi TUAH (SVG beranimasi, dipacu keadaan + audio sebenar)
 │   ├── js/voice.js     Web Speech API: STT/TTS, frasa jaga, meter mikrofon
-│   ├── js/views.js     16 pandangan modul
+│   ├── js/views.js     19 pandangan modul (termasuk Waktu Solat, Kiblat, Doa-Doa)
 │   ├── js/app.js       Laluan, API, WebSocket, jam MYT
 │   └── assets/         Logo (penuh / cerah / mono / kecil) + favicon
-├── tests/              16 ujian API
+├── tests/              96 ujian API (termasuk 38 ujian Ibadah)
 └── docs/               Identiti jenama, persona, had sistem
 ```
 
@@ -124,7 +125,7 @@ kekal rendah — tiada bunyi rekaan.
 
 ## 5. Modul
 
-16 modul dinamakan semula mengikut istana dan kehidupan Melayu. Status sebenar:
+19 modul dinamakan semula mengikut istana dan kehidupan Melayu. Status sebenar:
 
 | Modul | Inggeris | Status | Nota |
 |---|---|---|---|
@@ -137,6 +138,9 @@ kekal rendah — tiada bunyi rekaan.
 | Siaga | System Monitor | berfungsi | Metrik hos sebenar (psutil) |
 | Istiadat | Settings | berfungsi | Melalui perkenan |
 | Balai Bicara | Voice Assistant | berfungsi | bergantung suara sistem |
+| Waktu Solat | Prayer Times | berfungsi | JAKIM melalui solat.my; GPS atau zon manual, kiraan detik, jadual bulanan |
+| Kiblat | Qibla Compass | berfungsi | AlAdhan; kompas sensor dengan fallback statik yang dinyatakan |
+| Doa-Doa | Supplications Library | berfungsi | OpenDua (Hisn al-Muslim); carian, salin, simpanan localStorage |
 | Gerak | Automation Hub | berfungsi | GERAK-01 aktif di n8n: ping, daftar arahan, audit, perkenan |
 | Perbendaharaan | Finance | separa | Sengaja tiada harga tanpa penyedia sah |
 | Pustaka, Musafir, Bengkel, Utusan, Wawasan | Academic / Travel / Dev / Comms / Career | fasa 2 | Skrin skop + keperluan, tiada data palsu |
@@ -167,23 +171,72 @@ Butiran had: [`docs/limitations.md`](docs/limitations.md).
 | `/api/suara/keadaan` | POST | Keadaan suara daripada pelayar |
 | `/api/gerak/status` | GET | Status GERAK; `?semak=1` melakukan denyutan hidup sebenar ke n8n |
 | `/api/gerak/arahan` | POST | `{command, params}` → dihantar ke webhook GERAK-01 (risiko diurus Benteng) |
+| `/api/ibadah/lokasi` | GET | 60 zon waktu solat JAKIM mengikut negeri |
+| `/api/ibadah/waktu-solat` | GET | `?latitude&longitude` atau `?zon`; `&segarkan=1` memintas cache |
+| `/api/ibadah/waktu-solat/bulanan` | GET | `?zon=WLY01&bulan=12` — jadual sebulan (tahun semasa) |
+| `/api/ibadah/kiblat` | GET | `?latitude&longitude` → bearing 0–360° daripada AlAdhan |
+| `/api/ibadah/doa/koleksi` | GET | Koleksi OpenDua (Hisn al-Muslim) |
+| `/api/ibadah/doa/kategori/{koleksi}` | GET | Senarai bab |
+| `/api/ibadah/doa/kategori/{koleksi}/{kategori}` | GET | `?mula&had` — entri bab dengan teks penuh |
+| `/api/ibadah/doa/entri/{entri}` | GET | Satu entri doa |
+| `/api/ibadah/doa/carian` | GET | `?q=…&had=10` — carian teks |
+| `/api/ibadah/doa/tag` | GET | Tag koleksi |
 | `/ws/keadaan` | WS | Penyiaran keadaan + denyut 20 s |
+
+---
+
+## 6b. IBADAH — waktu solat, kiblat dan doa
+
+Tiga modul baharu di bawah kumpulan navigasi **Ibadah**. Semuanya menggunakan data
+sebenar daripada penyedia luar melalui `backend/ibadah.py`; tiada data contoh.
+
+| Modul | Penyedia | Lesen / sumber | Cache |
+|---|---|---|---|
+| Waktu Solat | [solat.my](https://solat.my) | JAKIM e-Solat | 3 j (hari), 12 j (bulan), 24 j (zon) |
+| Kiblat | [AlAdhan](https://aladhan.com) | Qibla API | 30 hari |
+| Doa-Doa | [OpenDua](https://opendua.org) | Hisn al-Muslim, [OpenDua Data Licence](https://opendua.org/licence/data) | 7 h (entri), 6 j (bab), 30 min (carian) |
+
+**Kebenaran lokasi.** Waktu Solat dan Kiblat memerlukan GPS (HTTPS atau localhost) atau
+pilihan zon manual daripada 60 zon JAKIM. TUAH meminta GPS sekali setiap sesi; selepas
+ditolak ia tidak mengulangi permintaan dan memaparkan pemilih zon. Koordinat tidak
+disimpan pada pelayan — hanya dalam `sessionStorage` pelayar selama 30 minit.
+
+**Kiblat.** Bearing dikira daripada koordinat (AlAdhan) dan dipaparkan dalam darjah.
+Kompas berputar mengikut `DeviceOrientation` hanya apabila bacaan sensor benar-benar
+diterima; jika tidak, kad itu dinyatakan sebagai **statik** dan bukan bacaan peranti.
+iOS memerlukan butang kebenaran sensor.
+
+**Doa.** Teks Arab (RTL, fon Amiri), transliterasi dan terjemahan dipaparkan seperti
+asal daripada OpenDua. TUAH tidak menterjemah semula, tidak menambah rujukan dan tidak
+mencipta darjat kesahihan. Carian, salin dan simpanan (`localStorage`) disediakan;
+bab besar dimuatkan 8 entri setiap halaman untuk menghormati had 60 permintaan/minit.
+
+Butiran penuh, bentuk respons sebenar penyedia, pemetaan ralat dan had:
+[`docs/ibadah-integration.md`](docs/ibadah-integration.md).
+
+```bash
+# Contoh pengesahan pantas dengan pelayan berjalan di 127.0.0.1:8765
+curl "http://127.0.0.1:8765/api/ibadah/waktu-solat?latitude=3.139&longitude=101.6869"
+curl "http://127.0.0.1:8765/api/ibadah/kiblat?latitude=3.139&longitude=101.6869"
+curl "http://127.0.0.1:8765/api/ibadah/doa/kategori/hisn-al-muslim/chapter-000001?had=4"
+```
 
 ---
 
 ## 7. Ujian dan pengesahan sebenar
 
 ```
-58 passed — polisi auto, perkenan, penolakan, medan wajib, tetapan, taklimat,
+96 passed — polisi auto, perkenan, penolakan, medan wajib, tetapan, taklimat,
 tugasan lewat, audit, Warkah tanpa kunci, keadaan suara, metrik hos, tarikh Melayu,
-10 ujian GERAK (token, 403/401/404/501/503/504, retry, audit), dan
+10 ujian GERAK (token, 403/401/404/501/503/504, retry, audit),
 10 ujian Warkah (jawapan sah, kosong, 401/402/404, JSON rosak, audit, kontrak frontend),
-dan 22 ujian UTUSAN (allowlist, kumpulan, had kadar, arahan, callback, media, ralat).
+22 ujian UTUSAN (allowlist, kumpulan, had kadar, arahan, callback, media, ralat), dan
+38 ujian Ibadah (waktu solat, kiblat, doa, cache, had kadar, kontrak frontend).
 ```
 
 Yang disahkan secara manual dalam pelayar (Chrome, 1440×960 dan 390×844):
 
-- Kesemua 16 laluan memaparkan kandungan tanpa ralat.
+- Kesemua 19 laluan memaparkan kandungan tanpa ralat.
 - Cipta tugasan melalui borang → tersimpan; hapus → **Menanti Perkenan**; luluskan dalam
   Benteng → rekod dipadam dan Nadi kembali **Bersedia**.
 - Taklimat menunjukkan cuaca sebenar Open-Meteo (25.5 °C, Berawan separa, 91% kelembapan).
@@ -230,6 +283,8 @@ setiap tindakan melalui API TUAH, jadi Benteng, audit dan perkenan terpakai.
 2. GERAK-02 (Telegram), GERAK-05 (Gmail), GERAK-06 (Calendar) memerlukan kredensial dicipta dalam UI n8n.
 3. Suara Bahasa Melayu: pasang pakej `ms-MY` Windows untuk sebutan yang tepat.
 4. Penyedia harga untuk Perbendaharaan (dengan tanda masa + sumber wajib).
-#   T U A H - A I  
- #   T U A H - A I  
+#   T U A H - A I 
+ 
+ #   T U A H - A I 
+ 
  
