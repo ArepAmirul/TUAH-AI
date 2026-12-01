@@ -77,3 +77,8 @@ if not "%KOD%"=="0" (
   pause
 )
 exit /b %KOD%
+
+"""
+cd C:\Users\arifa\tuah-ai
+.\start_tuah.bat
+"""

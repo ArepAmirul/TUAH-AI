@@ -1081,6 +1081,33 @@ input::placeholder, textarea::placeholder { color: #5C665C; }
 .kompas-nota { text-align: right; }
 .kompas-nota .btn { margin-top: 8px; }
 
+/* Pengawal hala manual untuk peranti tanpa magnetometer */
+.kompas-manual {
+  margin-top: 4px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--garis-lembut);
+}
+.kompas-manual-baris {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0 6px;
+}
+.kompas-manual input[type="range"] {
+  flex: 1;
+  accent-color: var(--emas);
+  height: 22px;
+  cursor: pointer;
+}
+.kompas-manual #kompas-slider-nilai {
+  min-width: 46px;
+  text-align: right;
+  color: var(--emas);
+}
+@media (max-width: 720px) {
+  .kompas-manual-baris { gap: 10px; }
+}
+
 /* ------------------------------------------------------------ doa-doa */
 .carian-doa {
   display: grid;

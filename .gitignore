@@ -13,3 +13,4 @@ data/utusan_offset.json
 data/utusan.lock
 *.log
 .DS_Store
+.env.*

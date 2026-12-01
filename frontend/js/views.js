@@ -1624,6 +1624,20 @@ x-tuah-token: &lt;token&gt;
                 </div>
               </div>
 
+              <div class="kompas-manual" id="kompas-manual">
+                <label class="label" for="kompas-slider">Hala peranti secara manual</label>
+                <div class="kompas-manual-baris">
+                  <input type="range" id="kompas-slider" min="0" max="359" step="1" value="0"
+                         aria-label="Hala peranti dalam darjah, 0 hingga 359">
+                  <span class="mono kecil" id="kompas-slider-nilai">0°</span>
+                </div>
+                <p class="kecil samar">
+                  Untuk peranti tanpa magnetometer: hadapkan bahagian atas skrin ke utara (rujuk kompas
+                  telefon/peta), kemudian set pengawal ini ke <span class="mono">0°</span>. Jarum emas akan
+                  menunjuk arah kiblat relatif kepada skrin.
+                </p>
+              </div>
+
               <div class="notis" id="kompas-amaran">
                 <strong>Kompas statik.</strong> Utara diletakkan di atas kad ini dan jarum kiblat berada pada
                 bearing ${bearing.toFixed(1)}° daripada utara. Ini bukan bacaan sensor peranti — gunakan bearing ini
@@ -1767,7 +1781,10 @@ x-tuah-token: &lt;token&gt;
         window.addEventListener("deviceorientation", onOrient, true);
       };
 
-      if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      const adaSokongan = typeof DeviceOrientationEvent !== "undefined";
+      const perluIzin = adaSokongan && typeof DeviceOrientationEvent.requestPermission === "function";
+
+      if (perluIzin) {
         btnIzin.hidden = false;
         notaEl.textContent = "iOS memerlukan kebenaran sensor sebelum kompas boleh berpusing.";
         btnIzin.addEventListener("click", async () => {
@@ -1784,16 +1801,52 @@ x-tuah-token: &lt;token&gt;
             ctx.toast("Pelayar tidak membenarkan akses sensor.", true);
           }
         });
-      } else if (typeof DeviceOrientationEvent !== "undefined") {
+      } else if (adaSokongan) {
         pasang();
+        btnIzin.hidden = false;
+        // Desktop atau komputer riba biasanya tiada magnetometer: beri penjelasan
+        // yang jujur, bukan butang yang tidak berbuat apa-apa.
+        btnIzin.addEventListener("click", () => {
+          ctx.toast(
+            "Peranti ini tidak memancarkan bacaan kompas. Buka TUAH pada telefon melalui HTTPS, atau guna bearing ini dengan kompas fizikal.",
+            true
+          );
+        });
+      } else {
+        notaEl.textContent = "Pelayar ini tidak menyokong sensor orientasi. Gunakan kompas fizikal dengan bearing di atas.";
       }
 
       // Jika tiada bacaan dalam 2.5 saat, nyatakan dengan jujur bahawa kad ini statik.
       setTimeout(() => {
         if (!diterima && document.body.contains(dail)) {
-          notaEl.textContent = "Tiada bacaan sensor diterima — kompas kekal statik dan tidak menjejaki hala peranti.";
+          notaEl.textContent = perluIzin
+            ? "Tiada bacaan selepas kebenaran sensor — kompas kekal statik dan tidak menjejaki hala peranti."
+            : "Tiada bacaan sensor diterima — kompas kekal statik dan tidak menjejaki hala peranti.";
+          if (btnIzin && !btnIzin.hidden) {
+            btnIzin.textContent = "Sensor kompas tidak tersedia";
+            btnIzin.disabled = true;
+            btnIzin.title = "Peranti ini tiada magnetometer. Buka pada telefon melalui HTTPS untuk kompas langsung.";
+          }
         }
       }, 2500);
+
+      // Pengawal manual — satu-satunya cara jujur pada peranti tanpa magnetometer.
+      const slider = root.querySelector("#kompas-slider");
+      const sliderNilai = root.querySelector("#kompas-slider-nilai");
+      if (slider) {
+        slider.addEventListener("input", () => {
+          const h = Number(slider.value);
+          if (!isFinite(h)) return;
+          if (sliderNilai) sliderNilai.textContent = `${h}°`;
+          diterima = true;
+          pakai(h, true);
+          dail.classList.remove("statik");
+          notaEl.textContent = `Hala manual: ${h}° (rujukan utara sebenar, bukan sensor).`;
+          amaranEl.className = "notis";
+          amaranEl.innerHTML =
+            "<strong>Hala peranti ditetapkan secara manual.</strong> Jarum kiblat menunjukkan arah relatif kepada hala yang Tuan tetapkan; ia tidak menjejaki peranti.";
+        });
+      }
     },
   };
 

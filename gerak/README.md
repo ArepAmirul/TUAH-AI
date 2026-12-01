@@ -88,9 +88,18 @@ x-tuah-token: <token>
   "mesej": "Amanah telah disempurnakan.",
   "hasil": { "teras": "n8n", "autentikasi": "sah", "versi_kontrak": "1" },
   "log_id": "gerak01-1796061632405-eo65ep",
-  "aktor": "hermes-web"
+  "aktor": "hermes-web",
+  "input_json": "{\"command\":\"gerak.ping\",\"params\":{…}}",
+  "output_json": "{\"ok\":true,\"kod\":200,…}"
 }
 ```
+
+`input_json` dan `output_json` ditambah supaya setiap panggilan boleh diaudit semula:
+
+| Medan | Kandungan |
+|---|---|
+| `input_json` | badan permintaan (JSON, potong 900 aksara) |
+| `output_json` | sampul jawapan tanpa dua medan ini (JSON, potong 900 aksara) |
 
 | Kod | Maksud | Bila |
 |---|---|---|
@@ -114,7 +123,7 @@ Aplikasi TUAH memetakan kegagalan sambungan kepada **502** dan tamat masa kepada
 | `gerak.senarai_arahan` | auto | aktif |
 | `amanah.cipta` | perlu perkenan | belum |
 | `taklimat.harian` | auto | belum |
-| `notifikasi.hantar` | perlu perkenan | belum |
+| `notifikasi.hantar` | perlu perkenan | aktif (sendMessage terus; bukan webhook n8n) |
 | `audit.senarai` | auto | belum |
 
 **Menambah arahan baharu** memerlukan tiga tempat dikemas kini serentak:
@@ -136,7 +145,24 @@ Aplikasi TUAH memetakan kegagalan sambungan kepada **502** dan tamat masa kepada
 | Webhook produksi, tanpa token | HTTP 401, `status: tidak_sah` |
 | Webhook produksi, arahan belum dibina | HTTP 501, `status: belum_dilaksanakan` |
 | Aplikasi → n8n (`/api/gerak/arahan`) | 5/5 denyutan hidup HTTP 200, audit `ok` |
-| Arahan berisiko (`notifikasi.hantar`) | `menunggu_perkenan`, Nadi → Menanti Perkenan |
+| Arahan berisiko (`notifikasi.hantar`) | `menunggu_perkenan`, Nadi → Menanti Perkenan |
+| Ujian automatik | `67 passed` |
+
+### GERAK-02 — notifikasi keluar
+
+`notifikasi.hantar` menghantar mesej Telegram kepada Tuan melalui Bot API
+(`sendMessage` sahaja, tiada `getUpdates`), jadi ia **tidak** menimbulkan konflik
+pengundi dengan Hermes gateway atau UTUSAN.
+
+Kredensial (dalam `tuah-ai/.env`, jangan dijejak ke git):
+
+| Pemboleh ubah | Maksud |
+|---|---|
+| `TUAH_TELEGRAM_TOKEN` | token bot yang menghantar mesej |
+| `TUAH_TELEGRAM_CHAT_ID` | chat Tuan (`529973951`) |
+
+Tanpa kedua-duanya, arahan ini memulangkan **503** dengan mesej yang jelas dan
+rekod `perkenan.gagal` dalam audit — ia tidak berpura-pura berjaya.
 | Ujian automatik | `26 passed` |
 
 ---
@@ -147,8 +173,11 @@ Aplikasi TUAH memetakan kegagalan sambungan kepada **502** dan tamat masa kepada
   `unpublish_workflow`, atau tukar token dalam data table + `.env`.
 - **Putar token:** tulis nilai baharu pada baris `webhook_token` **dan** `TUAH_N8N_TOKEN` dalam
   `tuah-ai/.env`, kemudian mulakan semula pelayan.
-- **Log audit:** data table `TUAH_Audit` (log_id, masa, workflow, command, status, butiran, aktor).
-  Ditulis pada **setiap** panggilan, termasuk yang ditolak.
+- **Log audit:** data table `TUAH_Audit` (log_id, masa, workflow, command, status, butiran, aktor,
+  **input**, **output**). Ditulis pada **setiap** panggilan, termasuk yang ditolak.
+  `input` menyimpan badan permintaan dan `output` menyimpan sampul jawapan — kedua-duanya JSON
+  potong 900 aksara, dijana dalam nod Code dan dipetakan oleh *Catat Audit*. Baris yang dicipta
+  sebelum versi ini tidak mempunyai nilai bagi dua lajur tersebut.
 - **Kegagalan sementara:** semasa ujian, satu siri permintaan mengalami tamat masa TLS ~20 s
   walaupun n8n memprosesnya. Arahan baca sahaja (`gerak.ping`, `gerak.senarai_arahan`) diulang
   sekali secara automatik; arahan yang mengubah data **tidak** diulang.
