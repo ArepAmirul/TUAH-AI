@@ -9,14 +9,17 @@ import asyncio
 import json
 import platform
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.base import BaseHTTPMiddleware
 
-from . import briefing, chat, gerak, ibadah, personality, policy, store
+from . import auth, briefing, chat, gerak, personality, policy, store
 from .config import (
     FRONTEND_DIR,
     IDENTITI_BUDAYA,
@@ -28,11 +31,67 @@ from .config import (
     SLOGAN,
     TUAH_AKRONIM,
     VERSI,
+    CORS_ORIGINS,
 )
 from .state import Keadaan, mesin
 
 MULA = time.time()
-app = FastAPI(title=NAMA_SISTEM, version=VERSI, docs_url="/api/dokumen")
+
+
+@asynccontextmanager
+async def _hayat(_app: FastAPI):
+    """Umumkan token sambungan sekali semasa pelayan bermula.
+
+    Token dicetak ke konsol dan bukan ke log fail: ia satu-satunya rahsia yang
+    diperlukan untuk mendaftar klien baharu (telefon, PWA, Capacitor).
+    """
+    garis = "=" * 64
+    print(garis)
+    print("  TUAH AI — token sambungan (kongsi dengan klien anda)")
+    print(f"  {auth.token_semasa()}")
+    print(f"  Sumber: {auth.sumber()}")
+    print("  Petua: buka sekali dengan ?token=<token> untuk daftar automatik.")
+    print(garis)
+    yield
+
+
+app = FastAPI(title=NAMA_SISTEM, version=VERSI, docs_url="/api/dokumen", lifespan=_hayat)
+
+
+class TokenTengah(BaseHTTPMiddleware):
+    """Tolak permintaan /api yang tidak membawa token sah.
+
+    Didaftarkan SEBELUM CORS supaya CORS berada paling luar. Jika tidak,
+    respons 401 keluar tanpa header CORS dan pelayar melaporkannya sebagai
+    ralat rangkaian — Tuan melihat "pelayan tidak dapat dihubungi" padahal
+    masalahnya token, bukan rangkaian.
+    """
+
+    LALUAN_AWAM = ("/api/dokumen",)
+
+    async def dispatch(self, request: Request, call_next):
+        laluan = request.url.path
+        if request.method == "OPTIONS" or not laluan.startswith("/api") or laluan in self.LALUAN_AWAM:
+            return await call_next(request)
+        if not auth.sama(auth.dari_header(request.headers.get("authorization"))):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Token TUAH diperlukan atau tidak sah.", "jenis": "tiada_token"},
+                headers={"WWW-Authenticate": 'Bearer realm="TUAH"'},
+            )
+        return await call_next(request)
+
+
+app.add_middleware(TokenTengah)
+
+if CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization"],
+    )
 
 try:  # psutil pilihan; aplikasi tetap berfungsi tanpanya
     import psutil
@@ -196,6 +255,72 @@ async def hantar_warkah(m: MesejWarkah) -> dict:
     return hasil
 
 
+def _sse(peristiwa: dict) -> str:
+    return f"data: {json.dumps(peristiwa, ensure_ascii=False)}\n\n"
+
+
+async def _aliran_warkah(mesej: str):
+    """Bungkus aliran chat sebagai SSE, dengan denyut untuk proksi yang senyap.
+
+    Denyut penting: rangkaian mudah alih dan proksi memutuskan sambungan yang
+    tidak menghantar apa-apa selama 30–60 saat, dan penyedia model kadangkala
+    berfikir lama sebelum kepingan pertama.
+
+    Penghasil chat berjalan sebagai tugasan berasingan dan menulis ke baris gilir.
+    Jangan `wait_for` pada `__anext__` penjana: membatalkannya menutup penjana,
+    jadi denyut pertama akan membunuh aliran. Membatalkan `queue.get()` selamat.
+    """
+    status_akhir = "ok"
+    baris: asyncio.Queue = asyncio.Queue()
+    tamat = object()
+
+    async def penghasil() -> None:
+        try:
+            async for ev in chat.aliran_async(mesej):
+                await baris.put(ev)
+        except Exception as exc:  # noqa: BLE001 - jangan biarkan pengeluar hilang senyap
+            await baris.put({"jenis": "ralat", "kod": 500, "mesej": f"Ralat dalaman ({type(exc).__name__})."})
+        finally:
+            await baris.put(tamat)
+
+    tugas = asyncio.create_task(penghasil())
+    try:
+        async with mesin.semasa(Keadaan.MENIMBANG, "Warkah"):
+            while True:
+                try:
+                    ev = await asyncio.wait_for(baris.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": denyut\n\n"
+                    continue
+                if ev is tamat:
+                    break
+                if ev.get("jenis") == "ralat":
+                    status_akhir = "ralat"
+                yield _sse(ev)
+        if status_akhir == "ralat":
+            await mesin.set(Keadaan.GANGGUAN, "Warkah")
+        yield "data: [DONE]\n\n"
+    finally:
+        if not tugas.done():
+            tugas.cancel()
+        # Pelanggan yang memutuskan sambungan tetap meninggalkan jejak audit.
+        store.catat("warkah.hantar", mesej[:120], status_akhir)
+
+
+@app.post("/api/warkah/aliran")
+async def warkah_aliran(m: MesejWarkah) -> StreamingResponse:
+    """Warkah dalam mod aliran (SSE): cebisan dihantar sebaik model menghasilkannya."""
+    return StreamingResponse(
+        _aliran_warkah(m.mesej),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
 @app.get("/api/polisi")
 async def polisi() -> dict:
     return {
@@ -346,82 +471,6 @@ async def suara_keadaan(k: KeadaanSuara) -> dict:
     return mesin.snapshot()
 
 
-# ----------------------------------------------------------------- Ibadah
-# Integrasi luar (solat.my, AlAdhan, OpenDua) semuanya dalam backend/ibadah.py.
-# Laluan di sini hanya memetakan ralat penyedia kepada JSON yang konsisten.
-async def _ibadah(panggilan, *args, **kwargs) -> dict:
-    try:
-        return await panggilan(*args, **kwargs)
-    except ibadah.RalatIbadah as exc:
-        raise HTTPException(status_code=exc.kod, detail=exc.ke_dict()) from exc
-
-
-@app.get("/api/ibadah/lokasi")
-async def ibadah_lokasi() -> dict:
-    """Senarai zon waktu solat Malaysia (dikumpul mengikut negeri)."""
-    return await _ibadah(ibadah.lokasi)
-
-
-@app.get("/api/ibadah/waktu-solat")
-async def ibadah_waktu_solat(
-    latitude: float | None = None,
-    longitude: float | None = None,
-    zon: str | None = None,
-    segarkan: bool = False,
-) -> dict:
-    """Waktu solat hari ini daripada JAKIM melalui solat.my.
-
-    Sama ada `latitude`+`longitude` (zon dikesan automatik) atau `zon` manual.
-    """
-    if segarkan:
-        ibadah.kosongkan_cache()
-    return await _ibadah(ibadah.waktu_solat, latitude, longitude, zon)
-
-
-@app.get("/api/ibadah/waktu-solat/bulanan")
-async def ibadah_waktu_bulanan(zon: str, bulan: int | None = None, segarkan: bool = False) -> dict:
-    """Jadual sebulan bagi satu zon (tahun semasa sahaja, had solat.my)."""
-    if segarkan:
-        ibadah.kosongkan_cache()
-    return await _ibadah(ibadah.jadual_bulanan, zon, bulan)
-
-
-@app.get("/api/ibadah/kiblat")
-async def ibadah_kiblat(latitude: float | None = None, longitude: float | None = None) -> dict:
-    """Bearing kiblat (darjah dari Utara benar) daripada AlAdhan."""
-    return await _ibadah(ibadah.kiblat, latitude, longitude)
-
-
-@app.get("/api/ibadah/doa/koleksi")
-async def ibadah_doa_koleksi() -> dict:
-    return await _ibadah(ibadah.doa_koleksi)
-
-
-@app.get("/api/ibadah/doa/kategori/{koleksi}")
-async def ibadah_doa_kategori(koleksi: str) -> dict:
-    return await _ibadah(ibadah.doa_kategori, koleksi)
-
-
-@app.get("/api/ibadah/doa/kategori/{koleksi}/{kategori}")
-async def ibadah_doa_entri_kategori(koleksi: str, kategori: str, mula: int = 0, had: int = 12) -> dict:
-    return await _ibadah(ibadah.doa_entri_kategori, koleksi, kategori, mula, had)
-
-
-@app.get("/api/ibadah/doa/entri/{entri}")
-async def ibadah_doa_entri(entri: str) -> dict:
-    return await _ibadah(ibadah.doa_entri, entri)
-
-
-@app.get("/api/ibadah/doa/carian")
-async def ibadah_doa_carian(q: str, had: int = 10) -> dict:
-    return await _ibadah(ibadah.doa_carian, q, had)
-
-
-@app.get("/api/ibadah/doa/tag")
-async def ibadah_doa_tag() -> dict:
-    return await _ibadah(ibadah.doa_tag)
-
-
 @app.get("/favicon.ico")
 async def favicon() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "assets" / "favicon.svg", media_type="image/svg+xml")
@@ -430,6 +479,11 @@ async def favicon() -> FileResponse:
 # ------------------------------------------------------------- WebSocket
 @app.websocket("/ws/keadaan")
 async def ws_keadaan(ws: WebSocket) -> None:
+    # WebSocket tidak membawa header tersuai dengan mudah dari pelayar, jadi
+    # token dihantar sebagai parameter pertanyaan: /ws/keadaan?token=...
+    if not auth.sama(ws.query_params.get("token")):
+        await ws.close(code=4401)
+        return
     await ws.accept()
     q = mesin.langgan()
     await ws.send_text(json.dumps({"jenis": "keadaan", **mesin.snapshot()}, ensure_ascii=False))
@@ -476,13 +530,7 @@ async def aset_tanpa_cache(request: Request, call_next):
 @app.exception_handler(404)
 async def halaman_404(request: Request, exc: Exception) -> JSONResponse | FileResponse:
     if request.url.path.startswith("/api"):
-        # Kekalkan detail daripada HTTPException (contoh: zon solat tidak dijumpai)
-        # supaya mesej penyedia tidak ditelan oleh pengendali lalai.
-        detail = getattr(exc, "detail", None)
-        return JSONResponse(
-            {"detail": detail if detail is not None else "Laluan API tidak dijumpai."},
-            status_code=404,
-        )
+        return JSONResponse({"detail": "Laluan API tidak dijumpai."}, status_code=404)
     return FileResponse(FRONTEND_DIR / "index.html")
 
 

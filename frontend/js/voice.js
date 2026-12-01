@@ -11,6 +11,18 @@
   const STT = window.SpeechRecognition || window.webkitSpeechRecognition;
   const TTS = "speechSynthesis" in window;
 
+  // Dalam WebView, Web Speech API tidak wujud: Android System WebView tidak
+  // menyediakan SpeechRecognition, dan iOS WKWebView juga tidak. Pemalam asli
+  // mengambil alih apabila tersedia; laluan pelayar kekal sebagai sandaran
+  // supaya desktop tidak berubah tingkah laku.
+  const Pemalam = (window.Capacitor && window.Capacitor.Plugins) || {};
+  const STTPlugin = Pemalam.SpeechRecognition || null;
+  const TTSPlugin = Pemalam.TextToSpeech || null;
+  const gunaPluginSTT = !!STTPlugin;
+  const gunaPluginTTS = !!TTSPlugin;
+  let langgananPlugin = null;
+  let teksPlugin = "";
+
   let recognizer = null;
   let mendengar = false;
   let mikrofon = null;
@@ -27,13 +39,15 @@
   let onTeks = null;
   let onKeadaan = null;
 
+  const SUARA_PLUGIN = [{ name: "Suara peranti (ms-MY)", lang: "ms-MY", default: true, localService: true }];
+
   function suaraMelayu() {
-    if (!TTS) return [];
-    return speechSynthesis.getVoices().filter((v) => /^ms/i.test(v.lang));
+    return semuaSuara().filter((v) => /^ms/i.test(v.lang));
   }
 
   function semuaSuara() {
-    return TTS ? speechSynthesis.getVoices() : [];
+    const senarai = TTS ? speechSynthesis.getVoices() : [];
+    return gunaPluginTTS ? SUARA_PLUGIN.concat(senarai) : senarai;
   }
 
   function pilihSuara(nama) {
@@ -56,8 +70,31 @@
   }
 
   // ------------------------------------------------------- sintesis suara
-  function sebut(teks) {
-    if (!TTS || !teks) return;
+  async function sebut(teks) {
+    if (!teks) return;
+
+    if (gunaPluginTTS) {
+      try {
+        if (onKeadaan) onKeadaan("menyampaikan");
+        window.Nadi && window.Nadi.setAmplitud(0.55);
+        await TTSPlugin.stop();
+        await TTSPlugin.speak({
+          text: teks,
+          lang: "ms-MY",
+          rate: kadar,
+          pitch: 0.98,
+          volume: 1.0,
+          category: "ambient",
+        });
+      } catch (e) {
+        // Peranti tanpa enjin TTS: senyap, bukan ralat yang mengganggu.
+      }
+      window.Nadi && window.Nadi.setAmplitud(0);
+      if (onKeadaan) onKeadaan("bersedia");
+      return;
+    }
+
+    if (!TTS) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(teks);
     const v = pilihSuara(suaraPilihan && suaraPilihan.name);
@@ -86,7 +123,29 @@
     speechSynthesis.speak(u);
   }
 
+  // iOS Safari may block speech started after an asynchronous network request
+  // unless speech has first been unlocked by a direct user gesture.
+  function bangunkan() {
+    if (!TTS || gunaPluginTTS) return;
+    try {
+      speechSynthesis.resume();
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      speechSynthesis.speak(u);
+      setTimeout(() => speechSynthesis.cancel(), 80);
+    } catch (e) {
+      /* peranti tidak menyokong pembukaan enjin TTS secara senyap */
+    }
+  }
+
   function hentiSebut() {
+    if (gunaPluginTTS) {
+      try {
+        TTSPlugin.stop();
+      } catch (e) {
+        /* diabaikan */
+      }
+    }
     if (TTS) speechSynthesis.cancel();
     window.Nadi && window.Nadi.setAmplitud(0);
   }
@@ -190,8 +249,71 @@
     return r;
   }
 
+  async function mulaDengarPlugin() {
+    if (mendengar) return { ok: true, plugin: true };
+    try {
+      const benaran = await STTPlugin.requestPermissions().catch(() => null);
+      // v8 mengembalikan { speechRecognition: "granted" | "denied" | ... }
+      const status = benaran && (benaran.speechRecognition || benaran.permission || "");
+      if (status === "denied") {
+        senyap = true;
+        return { ok: false, sebab: "Kebenaran mikrofon ditolak pada peranti ini." };
+      }
+
+      const sedia = await STTPlugin.available().catch(() => null);
+      if (sedia && sedia.available === false) {
+        return { ok: false, sebab: "Pengecaman suara tidak tersedia pada peranti ini." };
+      }
+
+      if (!langgananPlugin) {
+        langgananPlugin = await STTPlugin.addListener("partialResults", (data) => {
+          const calon = (data && data.matches && data.matches[0]) || "";
+          if (calon) teksPlugin = calon;
+          if (onKeadaan) onKeadaan("mendengar");
+        });
+        await STTPlugin.addListener("listeningState", (data) => {
+          const aktif = !data || data.status === "started";
+          mendengar = aktif;
+          if (onKeadaan) onKeadaan(aktif ? "mendengar" : "bersedia");
+          if (!aktif) {
+            window.Nadi && window.Nadi.setAmplitud(0);
+            hantarTeksPlugin();
+          }
+        });
+      }
+
+      await STTPlugin.start({
+        language: "ms-MY",
+        maxResults: 3,
+        partialResults: true,
+        popup: false,
+      });
+      mendengar = true;
+      if (onKeadaan) onKeadaan("mendengar");
+      return { ok: true, meter: false, plugin: true };
+    } catch (e) {
+      mendengar = false;
+      return { ok: false, sebab: "Pengecaman suara gagal dimulakan pada peranti ini." };
+    }
+  }
+
+  // Teks dikenal pasti hanya dihantar sekali, apabila mendengar berhenti.
+  // partialResults berubah setiap suku kata — menghantarnya terus akan
+  // mencipta satu permintaan chat bagi setiap kemas kini separa.
+  function hantarTeksPlugin() {
+    const teks = teksPlugin.trim();
+    teksPlugin = "";
+    if (!teks || !onTeks) return;
+    onTeks(teks, { jaga: frasaJaga, plugin: true });
+  }
+
   async function mulaDengar(pilihan) {
     pilihan = pilihan || {};
+    if (gunaPluginSTT) return mulaDengarPlugin();
+    const hosLokal = ["localhost", "127.0.0.1", "::1"].includes(location.hostname);
+    if (window.isSecureContext === false && !hosLokal) {
+      return { ok: false, sebab: "Mikrofon telefon memerlukan HTTPS. Buka TUAH melalui HTTPS atau gunakan aplikasi Android/iOS." };
+    }
     if (!STT) return { ok: false, sebab: "Pelayar ini tidak menyokong pengecaman suara." };
     if (mendengar) return { ok: true };
     const dibenarMeter = await hidupkanMeter();
@@ -207,6 +329,23 @@
 
   function hentiDengar() {
     berterusan = false;
+    if (gunaPluginSTT) {
+      try {
+        STTPlugin.stop();
+      } catch (e) {
+        /* diabaikan */
+      }
+      // Sesetengah peranti tidak memancarkan listeningState selepas stop();
+      // hantar teks yang sudah terkumpul supaya ucapan tidak hilang.
+      setTimeout(() => {
+        if (!mendengar) return;
+        mendengar = false;
+        window.Nadi && window.Nadi.setAmplitud(0);
+        if (onKeadaan) onKeadaan("bersedia");
+        hantarTeksPlugin();
+      }, 300);
+      return;
+    }
     if (recognizer) {
       try { recognizer.stop(); } catch (e) { /* diabaikan */ }
     }
@@ -216,14 +355,16 @@
   }
 
   window.Suara = {
-    sokonganSTT: !!STT,
-    sokonganTTS: TTS,
+    sokonganSTT: !!(STT || gunaPluginSTT),
+    sokonganTTS: !!(TTS || gunaPluginTTS),
+    plugin: { stt: gunaPluginSTT, tts: gunaPluginTTS },
     suaraMelayu,
     semuaSuara,
     pilihSuara,
     setKadar,
     setFrasaJaga,
     sebut,
+    bangunkan,
     hentiSebut,
     mulaDengar,
     hentiDengar,
