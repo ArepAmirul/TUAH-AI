@@ -1,0 +1,408 @@
+"""TUAH Intelligence System — pelayan aplikasi.
+
+FastAPI menyajikan API dan kotak hadapan (single-page) TUAH. Semua tindakan
+yang mengubah data melalui polisi/pelaksana dalam backend/policy.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import platform
+import time
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import briefing, chat, gerak, personality, policy, store
+from .config import (
+    FRONTEND_DIR,
+    IDENTITI_BUDAYA,
+    MODUL,
+    MOTO,
+    NAMA_PRODUK,
+    NAMA_SISTEM,
+    PALET,
+    SLOGAN,
+    TUAH_AKRONIM,
+    VERSI,
+)
+from .state import Keadaan, mesin
+
+MULA = time.time()
+app = FastAPI(title=NAMA_SISTEM, version=VERSI, docs_url="/api/dokumen")
+
+try:  # psutil pilihan; aplikasi tetap berfungsi tanpanya
+    import psutil
+except Exception:  # pragma: no cover
+    psutil = None
+
+
+# ------------------------------------------------------------------ model
+class TindakanMasuk(BaseModel):
+    tindakan: str = Field(min_length=3, max_length=60)
+    muatan: dict = Field(default_factory=dict)
+
+
+class PutusPerkenan(BaseModel):
+    keputusan: str = Field(pattern="^(lulus|tolak)$")
+
+
+class MesejWarkah(BaseModel):
+    mesej: str = Field(min_length=1, max_length=4000)
+
+
+class KeadaanSuara(BaseModel):
+    keadaan: str = Field(pattern="^(mendengar|menyampaikan|bersedia)$")
+
+
+class ArahanGerak(BaseModel):
+    command: str = Field(min_length=3, max_length=60)
+    params: dict = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------- utiliti
+def _label_modul() -> list[dict]:
+    return [
+        {"id": i, "nama": n, "inggeris": e, "status": s} for i, n, e, s in MODUL
+    ]
+
+
+async def _laksana(tindakan: str, muatan: dict, request: Request | None = None) -> dict:
+    tahap = policy.polisi_untuk(tindakan)
+    aktor = (request.client.host if request and request.client else "tempatan")
+
+    if tahap == "ditolak":
+        store.catat(tindakan, f"ditolak: {aktor}", "ditolak")
+        await mesin.set(Keadaan.GANGGUAN, f"Tindakan ditolak: {tindakan}")
+        raise HTTPException(status_code=403, detail=f"Tindakan tidak dibenarkan: {tindakan}")
+
+    if tahap == "perlu_perkenan":
+        p = store.cipta_perkenan(tindakan, muatan, policy.SEBAB.get(tindakan, "Tindakan ini memerlukan perkenan."))
+        store.catat(tindakan, "menunggu perkenan", "perkenan")
+        await mesin.set(Keadaan.MENANTI_PERKENAN, tindakan)
+        return {"status": "menunggu_perkenan", "perkenan": p, "pesanan": personality.frasa("perkenan")}
+
+    try:
+        async with mesin.semasa(Keadaan.MELAKSANAKAN, tindakan):
+            hasil = policy.laksanakan(tindakan, muatan)
+    except (ValueError, PermissionError) as exc:
+        store.catat(tindakan, str(exc), "gagal")
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        store.catat(tindakan, f"{type(exc).__name__}: {exc}", "ralat")
+        await mesin.set(Keadaan.GANGGUAN, tindakan)
+        raise HTTPException(status_code=500, detail="Kekangan dalaman semasa melaksanakan tindakan.") from exc
+
+    store.catat(tindakan, json.dumps(muatan, ensure_ascii=False)[:400], "ok")
+    return {"status": "selesai", "hasil": hasil, "pesanan": personality.frasa("amanah_selesai")}
+
+
+# ------------------------------------------------------------------- API
+@app.get("/api/identiti")
+async def identiti() -> dict:
+    return {
+        "nama_produk": NAMA_PRODUK,
+        "nama_sistem": NAMA_SISTEM,
+        "identiti_budaya": IDENTITI_BUDAYA,
+        "konsep": "Malay Heritage Meets Artificial Intelligence",
+        "moto": MOTO,
+        "slogan": SLOGAN,
+        "akronim": TUAH_AKRONIM,
+        "palet": PALET,
+        "versi": VERSI,
+        "salam": personality.sapaan_mengikut_masa(),
+        "panggilan": store.semua_tetapan().get("panggilan", "Tuan"),
+        "modul": _label_modul(),
+        "frasa_jaga": store.semua_tetapan().get("frasa_jaga", "Hey TUAH"),
+    }
+
+
+@app.get("/api/kesihatan")
+async def kesihatan() -> dict:
+    return {
+        "status": "sihat",
+        "versi": VERSI,
+        "masa_pelayan": round(time.time() - MULA, 1),
+        "masa_myt": personality.masa_sekarang().isoformat(timespec="seconds"),
+        "keadaan": mesin.snapshot(),
+        "warkah": chat.status(),
+    }
+
+
+@app.get("/api/taklimat")
+async def taklimat(cuaca: bool = True) -> dict:
+    return briefing.taklimat(dayakan_cuaca=cuaca)
+
+
+@app.get("/api/tugasan")
+async def tugasan() -> list[dict]:
+    return store.senarai_tugasan()
+
+
+@app.get("/api/khazanah")
+async def khazanah() -> list[dict]:
+    return store.senarai_nota()
+
+
+@app.get("/api/waktu")
+async def waktu() -> list[dict]:
+    return store.senarai_acara()
+
+
+@app.get("/api/perkenan")
+async def perkenan(status: str | None = None) -> list[dict]:
+    return store.senarai_perkenan(status)
+
+
+@app.get("/api/audit")
+async def audit(had: int = 100) -> list[dict]:
+    return store.senarai_audit(had)
+
+
+@app.get("/api/tetapan")
+async def tetapan() -> dict:
+    return store.semua_tetapan()
+
+
+@app.get("/api/statistik")
+async def statistik() -> dict:
+    return store.kira_statistik()
+
+
+@app.get("/api/warkah")
+async def warkah() -> dict:
+    return {"mesej": store.sejarah_warkah(50), "status": chat.status()}
+
+
+@app.post("/api/warkah")
+async def hantar_warkah(m: MesejWarkah) -> dict:
+    try:
+        async with mesin.semasa(Keadaan.MENIMBANG, "Warkah"):
+            hasil = await asyncio.to_thread(chat.bincang, m.mesej)
+    except Exception as exc:  # noqa: BLE001 - jangan biarkan pelayar menunggu tanpa jawapan
+        store.catat("warkah.hantar", f"{type(exc).__name__}: {exc}"[:300], "ralat")
+        await mesin.set(Keadaan.GANGGUAN, "Warkah")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "mesej": personality.frasa("ralat") + " Warkah gagal diproses pada pelayan.",
+                "jenis": type(exc).__name__,
+            },
+        ) from exc
+    store.catat("warkah.hantar", m.mesej[:120], hasil.get("status", "ok"))
+    return hasil
+
+
+@app.get("/api/polisi")
+async def polisi() -> dict:
+    return {
+        "tindakan": policy.POLISI,
+        "nota": "auto = dilaksanakan sebaik permintaan diterima; perlu_perkenan = menunggu kelulusan Tuan dalam Benteng.",
+    }
+
+
+@app.get("/api/siaga")
+async def siaga() -> dict:
+    data: dict = {
+        "hos": platform.node(),
+        "sistem": f"{platform.system()} {platform.release()}",
+        "python": platform.python_version(),
+        "masa_pelayan_s": round(time.time() - MULA, 1),
+        "masa_myt": personality.masa_sekarang().isoformat(timespec="seconds"),
+        "psutil": bool(psutil),
+    }
+    if psutil:
+        vm = psutil.virtual_memory()
+        disk = psutil.disk_usage("C:\\" if platform.system() == "Windows" else "/")
+        data.update(
+            {
+                "cpu_peratus": psutil.cpu_percent(interval=0.2),
+                "ram_peratus": vm.percent,
+                "ram_tersedia_gb": round(vm.available / 1024**3, 2),
+                "cakera_peratus": disk.percent,
+                "cakera_bebas_gb": round(disk.free / 1024**3, 2),
+                "proses": len(psutil.pids()),
+                "but_dalam_s": int(time.time() - psutil.boot_time()),
+            }
+        )
+    return data
+
+
+@app.get("/api/keadaan")
+async def keadaan() -> dict:
+    return mesin.snapshot()
+
+
+@app.post("/api/tindakan")
+async def tindakan(t: TindakanMasuk, request: Request) -> dict:
+    return await _laksana(t.tindakan, t.muatan, request)
+
+
+@app.post("/api/perkenan/{pid}/putus")
+async def putus(pid: int, p: PutusPerkenan, request: Request) -> dict:
+    rekod = store.ambil_perkenan(pid)
+    if not rekod:
+        raise HTTPException(status_code=404, detail="Permintaan perkenan tidak dijumpai.")
+    if rekod["status"] != "menunggu":
+        raise HTTPException(status_code=409, detail=f"Permintaan sudah diputuskan: {rekod['status']}.")
+
+    if p.keputusan == "tolak":
+        store.putus_perkenan(pid, "ditolak")
+        store.catat(f"perkenan.tolak:{rekod['tindakan']}", f"#{pid}", "ditolak")
+        await _segarkan_keadaan_perkenan()
+        return {"status": "ditolak", "perkenan": store.ambil_perkenan(pid)}
+
+    try:
+        async with mesin.semasa(Keadaan.MELAKSANAKAN, rekod["tindakan"]):
+            hasil = policy.laksanakan(rekod["tindakan"], rekod["muatan"])
+    except Exception as exc:  # noqa: BLE001
+        store.catat(f"perkenan.gagal:{rekod['tindakan']}", str(exc)[:200], "ralat")
+        await mesin.set(Keadaan.GANGGUAN, rekod["tindakan"])
+        raise HTTPException(status_code=400, detail=f"Pelaksanaan gagal: {exc}") from exc
+
+    store.putus_perkenan(pid, "diluluskan")
+    store.catat(f"perkenan.lulus:{rekod['tindakan']}", f"#{pid}", "ok")
+    await _segarkan_keadaan_perkenan()
+    return {"status": "diluluskan", "hasil": hasil, "perkenan": store.ambil_perkenan(pid)}
+
+
+async def _segarkan_keadaan_perkenan() -> None:
+    baki = store.senarai_perkenan("menunggu")
+    if baki:
+        await mesin.set(Keadaan.MENANTI_PERKENAN, f"{len(baki)} permintaan menunggu")
+    else:
+        await mesin.set(Keadaan.BERSEDIA, "")
+
+
+@app.get("/api/gerak/status")
+async def gerak_status(semak: bool = False) -> dict:
+    """Status sambungan GERAK. `?semak=1` melakukan denyutan hidup sebenar ke n8n."""
+    asas = gerak.status()
+    if not semak:
+        return {**asas, "semakan": None}
+    try:
+        hasil = await asyncio.to_thread(gerak.hantar, "gerak.ping", {})
+        return {
+            **asas,
+            "semakan": {
+                "ok": bool(hasil.get("ok")),
+                "masa": gerak.masa_semak(),
+                "hasil": hasil.get("hasil"),
+                "kod": hasil.get("kod"),
+            },
+        }
+    except gerak.GerakRalat as exc:
+        return {
+            **asas,
+            "semakan": {"ok": False, "masa": gerak.masa_semak(), "mesej": exc.mesej, "kod": exc.kod},
+        }
+
+
+@app.post("/api/gerak/arahan")
+async def gerak_arahan(a: ArahanGerak) -> dict:
+    """Hantar satu arahan ke GERAK. Arahan berisiko melalui perkenan Benteng."""
+    tahap = gerak.risiko(a.command)
+    if tahap == "ditolak":
+        store.catat(f"gerak.arahan:{a.command}", "arahan tidak dikenali", "ditolak")
+        raise HTTPException(status_code=403, detail=f"Arahan tidak dibenarkan: {a.command}")
+
+    if tahap == "perlu_perkenan":
+        p = store.cipta_perkenan(
+            "gerak.arahan",
+            {"command": a.command, "params": a.params},
+            f"Arahan GERAK '{a.command}' boleh mengubah rekod luar atau menghantar mesej.",
+        )
+        store.catat(f"gerak.arahan:{a.command}", "menunggu perkenan", "perkenan")
+        await mesin.set(Keadaan.MENANTI_PERKENAN, f"GERAK: {a.command}")
+        return {"status": "menunggu_perkenan", "perkenan": p, "pesanan": personality.frasa("perkenan")}
+
+    async with mesin.semasa(Keadaan.MELAKSANAKAN, f"GERAK: {a.command}"):
+        try:
+            hasil = await asyncio.to_thread(gerak.hantar, a.command, a.params)
+        except gerak.GerakRalat as exc:
+            hasil_audit = "tidak_disahkan" if exc.kod == 504 else "gagal"
+            store.catat(f"gerak.arahan:{a.command}", exc.butiran or exc.mesej, hasil_audit)
+            await mesin.set(Keadaan.GANGGUAN, f"GERAK: {a.command}")
+            raise HTTPException(
+                status_code=exc.kod or 502,
+                detail={"mesej": exc.mesej, "kod": exc.kod, "butiran": exc.butiran},
+            ) from exc
+
+    store.catat(f"gerak.arahan:{a.command}", json.dumps(hasil.get("hasil"), ensure_ascii=False)[:400], "ok")
+    return {
+        "status": "selesai" if hasil.get("ok") else "gagal",
+        "hasil": hasil,
+        "pesanan": gerak.ringkas_untuk_tuan(hasil),
+    }
+
+
+@app.post("/api/suara/keadaan")
+async def suara_keadaan(k: KeadaanSuara) -> dict:
+    """Keadaan suara sebenar daripada pelayar (mikrofon/sintesis aktif)."""
+    await mesin.set(Keadaan(k.keadaan), "antara muka suara")
+    return mesin.snapshot()
+
+
+@app.get("/favicon.ico")
+async def favicon() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "assets" / "favicon.svg", media_type="image/svg+xml")
+
+
+# ------------------------------------------------------------- WebSocket
+@app.websocket("/ws/keadaan")
+async def ws_keadaan(ws: WebSocket) -> None:
+    await ws.accept()
+    q = mesin.langgan()
+    await ws.send_text(json.dumps({"jenis": "keadaan", **mesin.snapshot()}, ensure_ascii=False))
+    try:
+        while True:
+            cuba = asyncio.create_task(q.get())
+            terima = asyncio.create_task(ws.receive_text())
+            await asyncio.wait({cuba, terima}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+            if cuba.done():
+                await ws.send_text(json.dumps(cuba.result(), ensure_ascii=False))
+            else:
+                cuba.cancel()
+            if terima.done():
+                teks = terima.result()
+                try:
+                    mesej = json.loads(teks)
+                except json.JSONDecodeError:
+                    mesej = {}
+                if mesej.get("jenis") == "ping":
+                    await ws.send_text(json.dumps({"jenis": "pong", "masa": time.time()}))
+            else:
+                terima.cancel()
+                await ws.send_text(json.dumps({"jenis": "denyut", **mesin.snapshot()}, ensure_ascii=False))
+    except (WebSocketDisconnect, asyncio.CancelledError, RuntimeError):
+        pass
+    finally:
+        mesin.berhenti_langgan(q)
+
+
+@app.middleware("http")
+async def aset_tanpa_cache(request: Request, call_next):
+    """Halang Chrome menyimpan CSS/JS lama secara heuristik.
+
+    Tanpa ini, perubahan antara muka tidak kelihatan selepas pelayan dimulakan semula
+    (Chrome menganggap fail statik boleh di-cache walaupun tiada Cache-Control).
+    """
+    resp = await call_next(request)
+    laluan = request.url.path
+    if laluan == "/" or laluan.startswith(("/css/", "/js/", "/assets/")):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
+@app.exception_handler(404)
+async def halaman_404(request: Request, exc: Exception) -> JSONResponse | FileResponse:
+    if request.url.path.startswith("/api"):
+        return JSONResponse({"detail": "Laluan API tidak dijumpai."}, status_code=404)
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+# ------------------------------------------------------------ kotak hadapan
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="kotak-hadapan")

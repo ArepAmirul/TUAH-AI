@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="TUAH AI — varian cerah">
+  <defs>
+    <linearGradient id="tinta" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0A2E23"/>
+      <stop offset="1" stop-color="#064E3B"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#tinta)" stroke-linecap="round">
+    <circle cx="128" cy="128" r="94" stroke-width="1.6" stroke-dasharray="3 9" opacity=".7"/>
+    <path d="M128 24a104 104 0 0 1 104 104" stroke-width="2.4"/>
+    <path d="M128 232A104 104 0 0 1 24 128" stroke-width="2.4"/>
+    <circle cx="128" cy="128" r="72" stroke-width="1" opacity=".4"/>
+  </g>
+  <g fill="#C9A34E">
+    <circle cx="128" cy="34" r="3.4"/>
+    <circle cx="128" cy="222" r="3.4"/>
+    <circle cx="34" cy="128" r="3.4"/>
+    <circle cx="222" cy="128" r="3.4"/>
+  </g>
+  <g stroke="#C9A34E" stroke-width="1" opacity=".8" fill="#C9A34E" fill-opacity=".28">
+    <path d="M128 56l14 24-14 24-14-24z"/>
+    <path d="M128 152l14 24-14 24-14-24z"/>
+  </g>
+  <path d="M128 62c-7 14 8 22 1 36s9 22 2 34l-3 12" stroke="url(#tinta)" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+  <path d="M100 148c18-8 38-8 56 0 0 0-1 8-3 10-17-6-33-6-50 0-2-2-3-10-3-10z" fill="url(#tinta)"/>
+  <path d="M120 158h16v24c0 7-16 7-16 0z" fill="url(#tinta)" opacity=".9"/>
+  <path d="M96 140l-12-10M160 140l12-10" stroke="url(#tinta)" stroke-width="2.6"/>
+</svg>
