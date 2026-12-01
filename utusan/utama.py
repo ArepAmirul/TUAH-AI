@@ -148,6 +148,22 @@ def sediakan_log() -> None:
 
 
 def main() -> int:
+    # UTUSAN DIPENCENKAN 2026-12-02 (Pilihan A).
+    # Bot JEBAT dikongsi dengan gateway profil jebat — dua pengundi menyebabkan
+    # ralat 409 dan jawapan TUAH muncul dalam chat JEBAT. Kod dikekalkan sebagai
+    # rujukan; ia enggan bermula tanpa kebenaran eksplisit TUAH_UTUSAN_LEGACY=1.
+    if os.environ.get("TUAH_UTUSAN_LEGACY", "0") != "1":
+        print(
+            "\nUTUSAN telah dipencenkan.\n"
+            "  Antara muka Telegram kini disediakan oleh Hermes gateway (profil default=TUAH,\n"
+            "  jebat=JEBAT, lekir=LEKIR). Tiada pengundi tambahan dibenarkan.\n"
+            "  Untuk menjalankan semula kod lama (uji tempatan sahaja):\n"
+            "      set TUAH_UTUSAN_LEGACY=1\n"
+            "  Pastikan token yang digunakan TIDAK sama dengan mana-mana bot Hermes — jika tidak,\n"
+            "  Telegram akan memulangkan ralat 409 Conflict.\n"
+        )
+        return 3
+
     muat_env(AKAR / ".env")
     sediakan_log()
     log = logging.getLogger("utusan")

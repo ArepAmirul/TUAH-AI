@@ -14,3 +14,4 @@ data/utusan.lock
 *.log
 .DS_Store
 .env.*
+backups/
