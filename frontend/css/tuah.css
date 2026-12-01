@@ -5,6 +5,11 @@
    ============================================================ */
 
 :root {
+  /* Widget natif (popup <select>, pemilih tarikh/masa, audio, scrollbar)
+     mesti gelap. Tanpa ini Windows/Chrome melukis senarai putih dengan
+     teks gading — teks menjadi hampir tidak kelihatan. */
+  color-scheme: dark;
+
   --hitam: #080B09;
   --emas: #C9A34E;
   --zamrud: #064E3B;
@@ -581,6 +586,42 @@ input[type="number"], select, textarea {
   min-height: 44px;
   transition: border-color .16s ease, background .16s ease;
 }
+
+/* Popup <select> ialah widget natif: tanpa color-scheme gelap, Windows
+   melukis senarai putih dengan teks gading — tidak boleh dibaca. */
+select, option, optgroup, input, textarea {
+  color-scheme: dark;
+}
+select option {
+  background-color: #101713;
+  color: var(--tinta);
+}
+select optgroup {
+  background-color: #0B100D;
+  color: var(--emas);
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Autofill Chrome menyaluti input dengan latar biru/putih dan teks hitam
+   atau, lebih teruk, teks gading atas latar putih. Kekalkan tema gelap. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--tinta);
+  -webkit-box-shadow: 0 0 0 1000px #101713 inset;
+  box-shadow: 0 0 0 1000px #101713 inset;
+  caret-color: var(--tinta);
+  transition: background-color 9999s ease-out 0s;
+}
+
+/* Pemutar audio natif dalam kad doa juga dilukis oleh OS. */
+audio { color-scheme: dark; }
+audio::-webkit-media-controls-panel { background-color: #101713; }
+audio::-webkit-media-controls-current-time-display,
+audio::-webkit-media-controls-time-remaining-display { color: var(--tinta); }
 
 textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
 
